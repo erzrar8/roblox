@@ -25,6 +25,22 @@ local hall = WorkHall.build(root)
 local sleigh = Sleigh.build(root)
 Village.build(root, hall, sleigh)
 
+-- Physics/render budget (vault: "roblox-performance-audit"): nothing in the map uses Touched, so no part needs
+-- CanTouch; small decoration skips shadows. Tagged gameplay parts keep CanQuery for clicks and prompts.
+local SMALL_SHADOW = 8 -- studs^3; below this a part casts no shadow
+for _, d in root:GetDescendants() do
+	if d:IsA("BasePart") then
+		d.CanTouch = false
+		local size = d.Size
+		if size.X * size.Y * size.Z < SMALL_SHADOW then
+			d.CastShadow = false
+		end
+		if not d.CanCollide and #d:GetTags() == 0 then
+			d.CanQuery = false
+		end
+	end
+end
+
 fs.writeFile(OUTPUT, roblox.serializeModel({ root }))
 
 local parts = 0

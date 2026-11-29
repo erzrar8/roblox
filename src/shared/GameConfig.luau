@@ -7,7 +7,8 @@ local GameConfig = {}
 GameConfig.SAVE_VERSION = 1
 GameConfig.MAX_CLICKS_PER_SECOND = 12
 GameConfig.OFFLINE_CAP_SECONDS = 8 * 3600
-GameConfig.OFFLINE_RATE = 0.5 -- share of production earned while away
+GameConfig.OFFLINE_RATE = 0.2 -- share of production earned while away
+GameConfig.OFFLINE_MIN_SECONDS = 300
 
 -- Toy lines: each elf hired on a line makes `rate` gifts per second. Cost grows by `growth` per elf owned.
 export type Line = { id: string, name: string, rate: number, cost: number, growth: number, icon: string, color: string }
@@ -134,11 +135,11 @@ GameConfig.upgrades = {
 		name = "Reindeer Express",
 		icon = "reindeer",
 		color = "blue",
-		maxLevel = 10,
-		cost = 500,
-		growth = 3,
+		maxLevel = 7,
+		cost = 300,
+		growth = 2.6,
 		value = function(l)
-			return if l == 0 then 0 else math.max(3, 33 - 3 * l)
+			return if l == 0 then 0 else math.max(3, 18 - 2 * l)
 		end,
 		describe = function(v)
 			return if v == 0 then "Off" else "Auto deliver every " .. v .. "s"
@@ -160,7 +161,7 @@ function GameConfig.rebirthCost(rebirths: number): number
 	return 10e6 * 10 ^ rebirths
 end
 function GameConfig.rebirthMultiplier(rebirths: number): number
-	return 1 + 0.5 * rebirths
+	return 2 ^ rebirths
 end
 
 -- A player's numbers as the game reads them (server: from the profile, client: from attributes).

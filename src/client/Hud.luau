@@ -2,6 +2,7 @@
 -- The always-on HUD: Christmas countdown, coins and gifts per second, the sack bar, MAKE TOYS and DELIVER,
 -- floating numbers and server messages. The server decides everything; this only shows it.
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
@@ -22,9 +23,16 @@ local COLORS = {
 	gift = Color3.fromHex("8CFF00"),
 }
 
+local HOLD_DELAY = 0.3 -- seconds before a held MAKE TOYS starts repeating
+local HOLD_RATE = 8 -- toys per second while held (the server allows 12)
+
 local Hud = {}
 
 function Hud.start()
+	-- the stock player list would cover the coin counter; the in-world board shows the ranking
+	pcall(function()
+		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+	end)
 	local player = Players.LocalPlayer
 	local pg = player:WaitForChild("PlayerGui")
 	local remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -45,7 +53,7 @@ function Hud.start()
 	local function floatAt(guiObject: GuiObject, text: string, color: Color3, size: number?)
 		local p = guiObject.AbsolutePosition + guiObject.AbsoluteSize / 2
 		local inset = game:GetService("GuiService"):GetGuiInset()
-		Folk.float(overlay, text, p.X + math.random(-40, 40), p.Y + inset.Y - 30, color, size)
+		Folk.float(overlay, text, p.X + inset.X + math.random(-40, 40), p.Y + inset.Y - 30, color, size)
 	end
 
 	-- numbers
@@ -89,11 +97,15 @@ function Hud.start()
 	end)
 
 	-- actions
+	local lastFullWarning = 0
 	local function make()
 		local state = PlayerState.get()
 		if state.gifts >= GameConfig.capacity(state) then
-			Folk.shake(deliverButton)
-			floatAt(actions.Bar, "SACK FULL!", COLORS.bad, 30)
+			if os.clock() - lastFullWarning > 0.6 then
+				lastFullWarning = os.clock()
+				Folk.shake(deliverButton)
+				floatAt(actions.Bar, "SACK FULL!", COLORS.bad, 30)
+			end
 			return
 		end
 		makeRemote:FireServer()
@@ -108,19 +120,64 @@ function Hud.start()
 			end
 		end
 	end
-	Hud.make = make
 	for _, gui in { hud.top, hud.money, hud.actions } do
 		Folk.live(gui, { make = make, deliver = deliver })
 	end
-	-- keyboard: E makes toys, F delivers (players also click the workbenches and the sleigh in the world)
+
+	-- holding MAKE TOYS (mouse, touch, E or R2) keeps making toys, below the server's click limit
+	local holds: { [string]: number } = {}
+	local function startHold(source: string)
+		local turn = (holds[source] or 0) + 1
+		holds[source] = turn
+		task.delay(HOLD_DELAY, function()
+			while holds[source] == turn do
+				make()
+				task.wait(1 / HOLD_RATE)
+			end
+		end)
+	end
+	local function stopHold(source: string)
+		holds[source] = (holds[source] or 0) + 1
+	end
+	makeButton.MouseButton1Down:Connect(function()
+		startHold("pointer")
+	end)
+	makeButton.MouseButton1Up:Connect(function()
+		stopHold("pointer")
+	end)
+	makeButton.MouseLeave:Connect(function()
+		stopHold("pointer")
+	end)
+
+	-- keyboard and gamepad: E / R2 make toys, F / X deliver (players can also click benches and use the sleigh)
+	local MAKE_KEYS = { [Enum.KeyCode.E] = true, [Enum.KeyCode.ButtonR2] = true }
+	local DELIVER_KEYS = { [Enum.KeyCode.F] = true, [Enum.KeyCode.ButtonX] = true }
+	-- next to the sleigh its prompt (also F / X) delivers, so the keys must not deliver a second time
+	local sleighPrompt = false
+	ProximityPromptService.PromptShown:Connect(function(prompt)
+		if prompt.Parent and prompt.Parent:HasTag("SleighDock") then
+			sleighPrompt = true
+		end
+	end)
+	ProximityPromptService.PromptHidden:Connect(function(prompt)
+		if prompt.Parent and prompt.Parent:HasTag("SleighDock") then
+			sleighPrompt = false
+		end
+	end)
 	UserInputService.InputBegan:Connect(function(input, processed)
 		if processed then
 			return
 		end
-		if input.KeyCode == Enum.KeyCode.E then
+		if MAKE_KEYS[input.KeyCode] then
 			make()
-		elseif input.KeyCode == Enum.KeyCode.F then
+			startHold(input.KeyCode.Name)
+		elseif DELIVER_KEYS[input.KeyCode] and not sleighPrompt then
 			deliver()
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if MAKE_KEYS[input.KeyCode] then
+			stopHold(input.KeyCode.Name)
 		end
 	end)
 
@@ -134,10 +191,6 @@ function Hud.start()
 		Folk.toast(overlay, text, COLORS[kind] or COLORS.info)
 	end)
 
-	-- the stock player list would cover the coin counter; the in-world board shows the ranking
-	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
-	end)
 end
 
 return Hud

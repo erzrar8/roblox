@@ -25,11 +25,12 @@ function PlayerState.get(): GameConfig.State
 	return { coins = num("Coins"), gifts = num("Gifts"), rebirths = num("Rebirths"), lines = lines, upgrades = upgrades }
 end
 
--- Calls fn whenever any game attribute changes, at most once per frame.
-function PlayerState.onChange(fn: () -> ())
+-- Calls fn whenever a game attribute changes, at most once per frame. `wants` filters by attribute name
+-- (Gifts changes 4 times a second, so most listeners skip it).
+function PlayerState.onChange(fn: () -> (), wants: ((string) -> boolean)?)
 	local queued = false
-	player.AttributeChanged:Connect(function()
-		if queued then
+	player.AttributeChanged:Connect(function(name)
+		if queued or (wants and not wants(name)) then
 			return
 		end
 		queued = true

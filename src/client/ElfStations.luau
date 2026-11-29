@@ -16,7 +16,9 @@ local FACING = CFrame.Angles(0, math.pi, 0)
 
 local ElfStations = {}
 
+local folder: Folder
 local shown: { [BasePart]: { Model } } = {}
+local syncing, again = false, false
 
 local function place(station: BasePart, index: number, count: number): CFrame
 	local row = (index - 1) // PER_ROW
@@ -27,30 +29,58 @@ local function place(station: BasePart, index: number, count: number): CFrame
 	return CFrame.new(top.Position) * FACING
 end
 
+local function build(data: any, cf: CFrame): Model
+	local model = ModelBuild(data, cf, "Elf")
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.CastShadow = false -- dozens of small animated parts: shadows cost more than they add
+		end
+	end
+	model:SetAttribute("Kind", "Elf")
+	model:SetAttribute("Clip", "Work")
+	model:AddTag("VoxelModel")
+	model.Parent = folder
+	return model
+end
+
+-- Adds or removes only the difference, one elf per frame, so a purchase or joining never hitches.
 local function sync(data: any)
-	local state = PlayerState.get()
-	for _, station in CollectionService:GetTagged("ToyStation") do
-		if station:IsA("BasePart") then
-			local line = station:GetAttribute("Line")
-			local want = math.min(if type(line) == "string" then state.lines[line] or 0 else 0, MAX_PER_STATION)
-			local list: { Model } = shown[station] or {}
-			shown[station] = list
-			if #list ~= want then
+	if syncing then
+		again = true
+		return
+	end
+	syncing = true
+	repeat
+		again = false
+		local state = PlayerState.get()
+		for station, list in shown do
+			if not station.Parent then
 				for _, model in list do
 					model:Destroy()
 				end
-				table.clear(list)
-				for i = 1, want do
-					local model = ModelBuild(data, place(station, i, want), "Elf")
-					model:SetAttribute("Kind", "Elf")
-					model:SetAttribute("Clip", "Work")
-					model:AddTag("VoxelModel")
-					model.Parent = workspace
-					table.insert(list, model)
+				shown[station] = nil
+			end
+		end
+		for _, station in CollectionService:GetTagged("ToyStation") do
+			if station:IsA("BasePart") then
+				local line = station:GetAttribute("Line")
+				local want = math.min(if type(line) == "string" then state.lines[line] or 0 else 0, MAX_PER_STATION)
+				local list: { Model } = shown[station] or {}
+				shown[station] = list
+				while #list > want do
+					(table.remove(list) :: Model):Destroy()
+				end
+				while #list < want do
+					table.insert(list, build(data, CFrame.new()))
+					task.wait()
+				end
+				for i, model in list do
+					model:PivotTo(place(station, i, #list))
 				end
 			end
 		end
-	end
+	until not again
+	syncing = false
 end
 
 function ElfStations.start()
@@ -59,12 +89,20 @@ function ElfStations.start()
 		return
 	end
 	local data = require(module) :: any
+	folder = Instance.new("Folder")
+	folder.Name = "MyElves"
+	folder.Parent = workspace
 	PlayerState.waitLoaded()
 	PlayerState.onChange(function()
-		sync(data)
+		task.spawn(sync, data)
+	end, function(name)
+		return string.sub(name, 1, 5) == "Line_"
 	end)
 	CollectionService:GetInstanceAddedSignal("ToyStation"):Connect(function()
-		sync(data)
+		task.spawn(sync, data)
+	end)
+	CollectionService:GetInstanceRemovedSignal("ToyStation"):Connect(function()
+		task.spawn(sync, data)
 	end)
 	sync(data)
 end

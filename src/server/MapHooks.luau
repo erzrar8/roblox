@@ -31,7 +31,11 @@ local function hookWorkbench(bench: Instance)
 	local detector = Instance.new("ClickDetector")
 	detector.MaxActivationDistance = 32
 	detector.MouseClick:Connect(function(player)
-		GameService.make(player)
+		-- the client reports the click; check the player is really near this bench
+		local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if root and (root.Position - bench.Position).Magnitude <= detector.MaxActivationDistance + 8 then
+			GameService.make(player)
+		end
 	end)
 	detector.Parent = bench
 end
@@ -45,6 +49,8 @@ local function hookSleigh(dock: Instance)
 	prompt.ObjectText = "Santa's Sleigh"
 	prompt.HoldDuration = 0
 	prompt.MaxActivationDistance = 16
+	prompt.KeyboardKeyCode = Enum.KeyCode.F -- E is MAKE TOYS
+	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
 	prompt.RequiresLineOfSight = false
 	prompt.Triggered:Connect(function(player)
 		GameService.deliver(player)
@@ -85,7 +91,7 @@ local function hookBoard(board: Instance)
 	bg.BackgroundColor3 = Color3.fromHex("0A2A5E")
 	bg.BorderSizePixel = 0
 	bg.Parent = gui
-	label(bg, "Title", "TOP GIFT DELIVERERS", UDim2.fromScale(0.04, 0.02), UDim2.fromScale(0.92, 0.14), Color3.fromHex("FFE600"), Enum.TextXAlignment.Center)
+	label(bg, "Title", "TOP DELIVERERS ON THIS SERVER", UDim2.fromScale(0.04, 0.02), UDim2.fromScale(0.92, 0.14), Color3.fromHex("FFE600"), Enum.TextXAlignment.Center)
 	local rows = {}
 	local rowH = 0.8 / BOARD_ROWS
 	for i = 1, BOARD_ROWS do

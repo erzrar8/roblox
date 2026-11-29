@@ -20,6 +20,22 @@ local function buyButton(gui: ScreenGui, rowName: string): GuiObject?
 	return if row then row:FindFirstChild("Buy") else nil
 end
 
+-- Redraws a window only while it is open (and once as it opens); the sack's Gifts ticks are ignored.
+local function liveRefresh(gui: ScreenGui, refresh: () -> ())
+	PlayerState.onChange(function()
+		if gui.Enabled then
+			refresh()
+		end
+	end, function(name)
+		return name ~= "Gifts"
+	end)
+	gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if gui.Enabled then
+			refresh()
+		end
+	end)
+end
+
 ------------------------------------------------------------------ toys: one row per toy line
 local function lineState(state: GameConfig.State, line: GameConfig.Line)
 	local owned = state.lines[line.id] or 0
@@ -58,7 +74,7 @@ local function buildToys(pg: Instance, remote: RemoteFunction): ScreenGui
 			Folk.setUpgrade(gui, line.id, lineState(s, line), line.id == bumpId)
 		end
 	end
-	PlayerState.onChange(refresh)
+	liveRefresh(gui, refresh)
 	gui.Enabled = false
 	gui.Parent = pg
 	Folk.live(gui, {
@@ -109,7 +125,7 @@ local function buildUpgrades(pg: Instance, remote: RemoteFunction): ScreenGui
 			Folk.setUpgrade(gui, upgrade.id, upgradeState(s, upgrade), upgrade.id == bumpId)
 		end
 	end
-	PlayerState.onChange(refresh)
+	liveRefresh(gui, refresh)
 	gui.Enabled = false
 	gui.Parent = pg
 	Folk.live(gui, {
@@ -155,7 +171,7 @@ local function buildRebirth(pg: Instance, remote: RemoteFunction): ScreenGui
 		stage.BarText.Text = Format.short(s.coins) .. " / " .. Format.short(cost) .. ""
 		Folk.setBar(gui, s.coins / cost, 0.3)
 	end
-	PlayerState.onChange(refresh)
+	liveRefresh(gui, refresh)
 	refresh()
 	gui.Enabled = false
 	gui.Parent = pg

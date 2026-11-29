@@ -854,7 +854,9 @@ function M.toast(gui, str, col)
 	if old then old:Destroy() end
 	local h = new("Frame", { Name = "Toast", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.24), Size = UDim2.fromOffset(10, 10) }, gui)
 	local sc = new("UIScale", { Scale = 0.6 }, h)
-	text(h, "Text", str, 5, 5, 36, 30, col or WHITE)
+	-- long messages shrink to fit narrow (phone) screens
+	local size = math.clamp(math.floor(gui.AbsoluteSize.X * 0.9 / math.max(#str * 0.62, 1)), 18, 36)
+	text(h, "Text", str, 5, 5, size, 30, col or WHITE)
 	TS:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 	task.delay(3, function()
 		if h.Parent then
@@ -983,7 +985,7 @@ function M.live(gui, on)
 	local function fit()
 		local v = workspace.CurrentCamera.ViewportSize
 		local ref = gui:GetAttribute("FitHeight")
-		root.Fit.Scale = ref and math.clamp(v.Y / ref, 0.6, 1) or math.min(1, v.Y / gui:GetAttribute("NeedH"), (v.X - 16) / gui:GetAttribute("NeedW"))
+		root.Fit.Scale = ref and math.clamp(v.Y / ref, 0.45, 1) or math.min(1, v.Y / gui:GetAttribute("NeedH"), (v.X - 16) / gui:GetAttribute("NeedW"))
 	end
 	fit()
 	workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(fit)

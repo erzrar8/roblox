@@ -21,17 +21,35 @@ local GameService = {}
 local remotes: Folder
 local notifyRemote: RemoteEvent
 local deliveredRemote: RemoteEvent
-local lastRequest: { [Player]: number } = {}
-local clickWindow: { [Player]: { start: number, count: number } } = {}
+local lastRequest: { [Player]: { [string]: number } } = {}
+local clickBucket: { [Player]: { tokens: number, at: number } } = {}
 local lastAuto: { [Player]: number } = {}
 
-local function throttled(player: Player): boolean
+-- one cooldown per action, so buying an upgrade can't block a delivery
+local function throttled(player: Player, action: string): boolean
 	local now = os.clock()
-	if now - (lastRequest[player] or 0) < REQUEST_COOLDOWN then
+	local times = lastRequest[player] or {}
+	lastRequest[player] = times
+	if now - (times[action] or 0) < REQUEST_COOLDOWN then
 		return true
 	end
-	lastRequest[player] = now
+	times[action] = now
 	return false
+end
+
+-- token bucket: bursts up to MAX_CLICKS_PER_SECOND, refilled at that rate
+local function takeClick(player: Player): boolean
+	local now = os.clock()
+	local max = GameConfig.MAX_CLICKS_PER_SECOND
+	local bucket: { tokens: number, at: number } = clickBucket[player] or { tokens = max, at = now }
+	clickBucket[player] = bucket
+	bucket.tokens = math.min(max, bucket.tokens + (now - bucket.at) * max)
+	bucket.at = now
+	if bucket.tokens < 1 then
+		return false
+	end
+	bucket.tokens -= 1
+	return true
 end
 
 function GameService.notify(player: Player, text: string, kind: string?)
@@ -66,14 +84,7 @@ function GameService.make(player: Player)
 	if not profile then
 		return
 	end
-	local now = os.clock()
-	local window = clickWindow[player] or { start = now, count = 0 }
-	if now - window.start >= 1 then
-		window = { start = now, count = 0 }
-	end
-	clickWindow[player] = window
-	window.count += 1
-	if window.count > GameConfig.MAX_CLICKS_PER_SECOND then
+	if not takeClick(player) then
 		return
 	end
 	local cap = GameConfig.capacity(profile)
@@ -101,7 +112,7 @@ end
 
 function GameService.buyLine(player: Player, id: unknown): Result
 	local profile = profileOf(player)
-	if not profile or throttled(player) then
+	if not profile or throttled(player, "line") then
 		return { ok = false, reason = "busy" }
 	end
 	if typeof(id) ~= "string" or not GameConfig.lineById[id] then
@@ -124,7 +135,7 @@ end
 
 function GameService.buyUpgrade(player: Player, id: unknown): Result
 	local profile = profileOf(player)
-	if not profile or throttled(player) then
+	if not profile or throttled(player, "upgrade") then
 		return { ok = false, reason = "busy" }
 	end
 	if typeof(id) ~= "string" or not GameConfig.upgradeById[id] then
@@ -146,7 +157,7 @@ end
 
 function GameService.rebirth(player: Player): Result
 	local profile = profileOf(player)
-	if not profile or throttled(player) then
+	if not profile or throttled(player, "rebirth") then
 		return { ok = false, reason = "busy" }
 	end
 	if profile.coins < GameConfig.rebirthCost(profile.rebirths) then
@@ -171,19 +182,32 @@ local function onPlayerAdded(player: Player)
 	end
 	stats.Parent = player
 
-	local profile = DataService.load(player)
+	local status, profile = DataService.load(player)
 	if not player.Parent then
 		return
+	end
+	if not profile then
+		player:Kick(if status == "locked"
+			then "Your progress is still saving on another server. Please rejoin in a minute."
+			elseif status == "newer" then "This server is out of date. Please rejoin to get a newer server."
+			else "We could not load your progress. Nothing was changed. Please rejoin.")
+		return
+	end
+	if status == "offline" then
+		task.delay(3, function()
+			if player.Parent then
+				GameService.notify(player, "Saving is off on this server: progress will not be kept.", "bad")
+			end
+		end)
 	end
 	-- elves keep working while you're away, at a reduced rate, and the gifts go straight out as coins
 	local away = math.clamp(os.time() - profile.lastSeen, 0, GameConfig.OFFLINE_CAP_SECONDS)
 	local offlineCoins = 0
-	if away >= 60 then
+	if away >= GameConfig.OFFLINE_MIN_SECONDS then
 		local gifts = math.floor(GameConfig.giftRate(profile) * away * GameConfig.OFFLINE_RATE)
 		if gifts > 0 then
 			offlineCoins = gifts * GameConfig.giftValue(profile)
 			profile.coins += offlineCoins
-			profile.delivered += gifts
 		end
 	end
 	publish(player, profile)
@@ -200,7 +224,7 @@ end
 
 local function onPlayerRemoving(player: Player)
 	DataService.release(player)
-	lastRequest[player], clickWindow[player], lastAuto[player] = nil, nil, nil
+	lastRequest[player], clickBucket[player], lastAuto[player] = nil, nil, nil
 end
 
 -- elves fill the sack; Reindeer Express empties it on a timer
@@ -242,7 +266,7 @@ function GameService.start()
 		GameService.make(player)
 	end)
 	remote("RemoteFunction", "Deliver").OnServerInvoke = function(player): Result
-		if throttled(player) then
+		if throttled(player, "deliver") then
 			return { ok = false, reason = "busy" }
 		end
 		return GameService.deliver(player)
