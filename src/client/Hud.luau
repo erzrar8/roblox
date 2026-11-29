@@ -1,285 +1,196 @@
 --!strict
--- HUD behaviour: SELL sells the snowball, and the money counter
--- counts up with a twinkling string of Christmas lights. The server does all the maths
--- (EconomyService); this only shows its results.
+-- The always-on HUD: Christmas countdown, coins and gifts per second, the sack bar, MAKE TOYS and DELIVER,
+-- floating numbers and server messages. The server decides everything; this only shows it.
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
-local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Folk = require(Shared:WaitForChild("FolkStudUI")) :: any
+local Christmas = require(Shared:WaitForChild("Christmas"))
 local Format = require(Shared:WaitForChild("Format"))
-local Missions = require(Shared:WaitForChild("Missions"))
-local ClientSettings = require(script.Parent.ClientSettings)
-local Kit = require(script.Parent.Ui.Kit)
-local HudView = require(script.Parent.Ui.HudView)
-local MissionView = require(script.Parent.Ui.MissionView)
+local GameConfig = require(Shared:WaitForChild("GameConfig"))
+local Icons = require(Shared:WaitForChild("Icons"))
+local PlayerState = require(script.Parent.PlayerState)
 
-local DESIGN_SIZE = Vector2.new(1100, 640) -- below this viewport size the HUD scales down
-local MIN_SCALE = 0.55
-local BLINK_INTERVAL = 0.6
-local POPUP_COLORS = {
-	gain = Color3.fromRGB(255, 220, 70),
-	gainEdge = Color3.fromRGB(110, 70, 0),
-	error = Color3.fromRGB(255, 110, 110),
-	errorEdge = Color3.fromRGB(90, 8, 14),
-	info = Color3.fromRGB(255, 255, 255),
-	infoEdge = Color3.fromRGB(22, 52, 104),
+local COLORS = {
+	good = Color3.fromHex("FFE600"),
+	bad = Color3.fromHex("FF1F2A"),
+	info = Color3.new(1, 1, 1),
+	gift = Color3.fromHex("8CFF00"),
 }
+
+local HOLD_DELAY = 0.3 -- seconds before a held MAKE TOYS starts repeating
+local HOLD_RATE = 8 -- toys per second while held (the server allows 12)
 
 local Hud = {}
 
-local function tween(instance: Instance, time: number, props: { [string]: any }, style: Enum.EasingStyle?)
-	local info = TweenInfo.new(time, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	TweenService:Create(instance, info, props):Play()
-end
-
-local function bindPress(button: Kit.Button, onActivated: () -> ())
-	local target = button.button
-	target.MouseEnter:Connect(function()
-		tween(button.scale, 0.12, { Scale = 1.06 })
-	end)
-	target.MouseLeave:Connect(function()
-		tween(button.scale, 0.12, { Scale = 1 })
-	end)
-	target.MouseButton1Down:Connect(function()
-		tween(button.scale, 0.08, { Scale = 0.92 })
-	end)
-	target.MouseButton1Up:Connect(function()
-		tween(button.scale, 0.12, { Scale = 1.06 })
-	end)
-	target.Activated:Connect(onActivated)
-end
-
-local function shake(button: Kit.Button)
-	task.spawn(function()
-		for _, rotation in { -7, 7, -5, 5, -2, 0 } do
-			button.button.Rotation = rotation
-			task.wait(0.035)
-		end
-	end)
-end
-
-local function popup(container: Frame, text: string, position: UDim2, color: Color3, edge: Color3)
-	local label = Kit.label(container, {
-		name = "Popup",
-		text = text,
-		position = position,
-		anchor = Vector2.new(0.5, 0.5),
-		size = UDim2.fromOffset(260, 34),
-		color = color,
-		stroke = edge,
-		strokeThickness = 3,
-		maxTextSize = 28,
-		zIndex = 20,
-	})
-	local stroke = label:FindFirstChildOfClass("UIStroke")
-	local info = TweenInfo.new(1.1, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-	TweenService:Create(label, info, { Position = position - UDim2.fromOffset(0, 46), TextTransparency = 1 }):Play()
-	if stroke then
-		TweenService:Create(stroke, info, { Transparency = 1 }):Play()
-	end
-	task.delay(1.2, function()
-		label:Destroy()
-	end)
-end
-
-local function blink(lights: Kit.Lights, phase: number)
-	for index, bulb in lights.bulbs do
-		local color = lights.colors[index]
-		bulb.BackgroundColor3 = if (index + phase) % 2 == 0 then color else color:Lerp(Color3.new(0, 0, 0), 0.55)
-	end
-end
-
 function Hud.start()
-	local player = Players.LocalPlayer :: Player
-	local remotes = ReplicatedStorage:WaitForChild("Remotes")
-	local sellRemote = remotes:WaitForChild("Sell") :: RemoteFunction
-	local notifyRemote = remotes:WaitForChild("Notify") :: RemoteEvent
-
-	-- The default player list sits in the top-right corner, right where the money counter goes.
+	-- the stock player list would cover the coin counter; the in-world board shows the ranking
 	pcall(function()
 		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 	end)
+	local player = Players.LocalPlayer
+	local pg = player:WaitForChild("PlayerGui")
+	local remotes = ReplicatedStorage:WaitForChild("Remotes")
+	local makeRemote = remotes:WaitForChild("Make") :: RemoteEvent
+	local deliverRemote = remotes:WaitForChild("Deliver") :: RemoteFunction
 
-	local gui = Kit.make("ScreenGui", {
-		Name = "Hud",
-		ResetOnSpawn = false,
-		IgnoreGuiInset = true,
-		DisplayOrder = 5,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}) :: ScreenGui
-	local hud = HudView.build(gui)
-	local tracker = MissionView.build(gui)
-	local playerGui = player:WaitForChild("PlayerGui")
-	gui.Parent = playerGui
-	-- Toasts go in their own layer so they show above the Folk menu windows (DisplayOrder 40).
-	local toastLayer = Kit.make("ScreenGui", {
-		Name = "HudToasts",
-		ResetOnSpawn = false,
-		IgnoreGuiInset = true,
-		DisplayOrder = 50,
-		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	}) :: ScreenGui
-	hud.popups.Parent = toastLayer
-	toastLayer.Parent = playerGui
+	local hud = Folk.gameHud(pg, {
+		coinIcon = Icons.get("coin"),
+		giftIcon = Icons.get("gift"),
+		calendarIcon = Icons.get("calendar"),
+		makeIcon = Icons.get("hammer"),
+		deliverIcon = Icons.get("coin"),
+	})
+	local overlay = Folk.overlay(pg)
+	local top, money, actions = hud.top.Root.Stage, hud.money.Root.Stage, hud.actions.Root.Stage
+	local makeButton, deliverButton = actions.Make :: any, actions.Deliver :: any
 
-	-- Scale everything down on small screens.
-	local hudScale = HudView.SCALE
-	local function rescale()
-		local camera = Workspace.CurrentCamera
-		local viewport = if camera then camera.ViewportSize else DESIGN_SIZE
-		local screen = math.clamp(math.min(viewport.X / DESIGN_SIZE.X, viewport.Y / DESIGN_SIZE.Y), MIN_SCALE, 1)
-		hudScale = HudView.SCALE * screen
-		hud.topScale.Scale = hudScale
-		hud.moneyScale.Scale = hudScale
-		tracker.scale.Scale = hudScale
+	local function floatAt(guiObject: GuiObject, text: string, color: Color3, size: number?)
+		local p = guiObject.AbsolutePosition + guiObject.AbsoluteSize / 2
+		local inset = game:GetService("GuiService"):GetGuiInset()
+		Folk.float(overlay, text, p.X + inset.X + math.random(-40, 40), p.Y + inset.Y - 30, color, size)
 	end
-	rescale()
-	local function watchCamera()
-		local camera = Workspace.CurrentCamera
-		if camera then
-			camera:GetPropertyChangedSignal("ViewportSize"):Connect(rescale)
-		end
-		rescale()
-	end
-	Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
-	watchCamera()
 
-	-- Money counter: counts up to the new balance and gives a little bounce.
-	local shownMoney = Instance.new("NumberValue")
-	local function money(): number
-		local value = player:GetAttribute("Money")
-		return if typeof(value) == "number" then value else 0
-	end
-	shownMoney.Value = money()
-	hud.moneyLabel.Text = Format.short(shownMoney.Value)
-	shownMoney.Changed:Connect(function(value)
-		hud.moneyLabel.Text = Format.short(value)
+	-- numbers
+	local shownCoins = 0
+	local coinTween: Tween? = nil
+	local counter = Instance.new("NumberValue")
+	counter.Changed:Connect(function(v)
+		money.Amount.Text = Format.short(v)
 	end)
+	local function refresh()
+		local state = PlayerState.get()
+		if state.coins ~= shownCoins then
+			if coinTween then
+				coinTween:Cancel()
+			end
+			counter.Value = shownCoins
+			coinTween = TweenService:Create(counter, TweenInfo.new(0.4, Enum.EasingStyle.Quad), { Value = state.coins })
+			;(coinTween :: Tween):Play()
+			shownCoins = state.coins
+		end
+		money.Rate.Label.Text = "+" .. Format.rate(GameConfig.giftRate(state)) .. "/s"
+		money.Multiplier.Visible = state.rebirths > 0
+		money.Multiplier.Text.Text = Format.multiplier(GameConfig.rebirthMultiplier(state.rebirths))
+		local cap = GameConfig.capacity(state)
+		local gifts = math.floor(state.gifts)
+		Folk.setSack(hud.actions, gifts / cap, if gifts >= cap then "SACK FULL! DELIVER!" else Format.short(gifts) .. " / " .. Format.short(cap))
+		makeButton.Sub.Text = "+" .. Format.rate(GameConfig.clickPower(state))
+		deliverButton.Sub.Text = "+" .. Format.short(gifts * GameConfig.giftValue(state))
+	end
+	PlayerState.onChange(refresh)
+	refresh()
 
-	player:GetAttributeChangedSignal("Money"):Connect(function()
-		local target = money()
-		local gained = target > shownMoney.Value
-		tween(shownMoney, 0.5, { Value = target })
-		if gained then
-			tween(hud.moneyScale, 0.1, { Scale = hudScale * 1.12 })
-			task.delay(0.12, function()
-				tween(hud.moneyScale, 0.25, { Scale = hudScale }, Enum.EasingStyle.Back)
-			end)
+	-- countdown
+	task.spawn(function()
+		while true do
+			local left = Christmas.secondsLeft(workspace:GetServerTimeNow())
+			top.Caption.Text = if left then "CHRISTMAS EVE IN" else "IT'S CHRISTMAS!"
+			top.Timer.Text = if left then Format.duration(left) else "MERRY CHRISTMAS!"
+			task.wait(1)
 		end
 	end)
 
-	-- Selling.
-	bindPress(hud.sellButton, function()
-		local result = sellRemote:InvokeServer()
-		if typeof(result) == "table" and result.ok and typeof(result.amount) == "number" then
-			popup(hud.popups, "+" .. Format.short(result.amount), UDim2.new(1, -110 * hudScale, 0, 120 * hudScale), POPUP_COLORS.gain, POPUP_COLORS.gainEdge)
-		elseif typeof(result) == "table" and result.reason == "empty" then
-			shake(hud.sellButton)
-			local below = (HudView.BAR_TOP + HudView.BAR_SIZE.Y + 22) * hudScale
-			popup(hud.popups, "NO SNOW YET!", UDim2.new(0.5, HudView.SELL_OFFSET * hudScale, 0, below), POPUP_COLORS.error, POPUP_COLORS.errorEdge)
-		end
-	end)
-
-	-- Messages from the server (unlocks, elf tasks), shown big in the middle of the screen. A new one
-	-- replaces the one on screen.
-	local current: TextLabel? = nil
-	notifyRemote.OnClientEvent:Connect(function(text: unknown, kind: unknown)
-		if typeof(text) ~= "string" then
+	-- actions
+	local lastFullWarning = 0
+	local function make()
+		local state = PlayerState.get()
+		if state.gifts >= GameConfig.capacity(state) then
+			if os.clock() - lastFullWarning > 0.6 then
+				lastFullWarning = os.clock()
+				Folk.shake(deliverButton)
+				floatAt(actions.Bar, "SACK FULL!", COLORS.bad, 30)
+			end
 			return
 		end
-		if current then
-			current:Destroy()
+		makeRemote:FireServer()
+		floatAt(makeButton, "+" .. Format.rate(GameConfig.clickPower(state)), COLORS.gift)
+	end
+	local function deliver()
+		local result = deliverRemote:InvokeServer()
+		if typeof(result) ~= "table" or not result.ok then
+			Folk.shake(deliverButton)
+			if typeof(result) == "table" and result.reason == "empty" then
+				floatAt(deliverButton, "SACK IS EMPTY!", COLORS.bad, 28)
+			end
 		end
-		local color, edge = POPUP_COLORS.info, POPUP_COLORS.infoEdge
-		if kind == "good" then
-			color, edge = POPUP_COLORS.gain, POPUP_COLORS.gainEdge
-		elseif kind == "bad" then
-			color, edge = POPUP_COLORS.error, POPUP_COLORS.errorEdge
-		end
-		local label = Kit.label(hud.popups, {
-			name = "Toast",
-			text = text,
-			position = UDim2.fromScale(0.5, 0.3),
-			anchor = Vector2.new(0.5, 0.5),
-			size = UDim2.new(0.9, 0, 0, 40),
-			color = color,
-			stroke = edge,
-			strokeThickness = 3,
-			maxTextSize = math.floor(30 * hudScale / HudView.SCALE),
-			zIndex = 21,
-		})
-		current = label
-		local scale = Kit.make("UIScale", { Scale = 0.6 }, label)
-		tween(scale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
-		task.delay(2.2, function()
-			if label.Parent then
-				local stroke = label:FindFirstChildOfClass("UIStroke")
-				tween(label, 0.4, { TextTransparency = 1, Position = UDim2.new(0.5, 0, 0.3, -24) })
-				if stroke then
-					tween(stroke, 0.4, { Transparency = 1 })
-				end
-				task.delay(0.45, function()
-					label:Destroy()
-				end)
+	end
+	for _, gui in { hud.top, hud.money, hud.actions } do
+		Folk.live(gui, { make = make, deliver = deliver })
+	end
+
+	-- holding MAKE TOYS (mouse, touch, E or R2) keeps making toys, below the server's click limit
+	local holds: { [string]: number } = {}
+	local function startHold(source: string)
+		local turn = (holds[source] or 0) + 1
+		holds[source] = turn
+		task.delay(HOLD_DELAY, function()
+			while holds[source] == turn do
+				make()
+				task.wait(1 / HOLD_RATE)
 			end
 		end)
+	end
+	local function stopHold(source: string)
+		holds[source] = (holds[source] or 0) + 1
+	end
+	makeButton.MouseButton1Down:Connect(function()
+		startHold("pointer")
+	end)
+	makeButton.MouseButton1Up:Connect(function()
+		stopHold("pointer")
+	end)
+	makeButton.MouseLeave:Connect(function()
+		stopHold("pointer")
 	end)
 
-	-- Elf task tracker.
-	local trackerShown = false
-	local function refreshTracker()
-		local elfId = Missions.activeElf(player)
-		if not elfId or not ClientSettings.get("TaskTracker") then
-			if trackerShown then
-				trackerShown = false
-				tween(tracker.scale, 0.15, { Scale = 0 })
-				task.delay(0.16, function()
-					if not trackerShown then
-						tracker.root.Visible = false
-					end
-				end)
-			end
+	-- keyboard and gamepad: E / R2 make toys, F / X deliver (players can also click benches and use the sleigh)
+	local MAKE_KEYS = { [Enum.KeyCode.E] = true, [Enum.KeyCode.ButtonR2] = true }
+	local DELIVER_KEYS = { [Enum.KeyCode.F] = true, [Enum.KeyCode.ButtonX] = true }
+	-- next to the sleigh its prompt (also F / X) delivers, so the keys must not deliver a second time
+	local sleighPrompt = false
+	ProximityPromptService.PromptShown:Connect(function(prompt)
+		if prompt.Parent and prompt.Parent:HasTag("SleighDock") then
+			sleighPrompt = true
+		end
+	end)
+	ProximityPromptService.PromptHidden:Connect(function(prompt)
+		if prompt.Parent and prompt.Parent:HasTag("SleighDock") then
+			sleighPrompt = false
+		end
+	end)
+	UserInputService.InputBegan:Connect(function(input, processed)
+		if processed then
 			return
 		end
-		local goal, progress = player:GetAttribute("MissionGoal"), player:GetAttribute("MissionProgress")
-		local text = player:GetAttribute("MissionText")
-		local g = if typeof(goal) == "number" then goal else 1
-		local p = if typeof(progress) == "number" then progress else 0
-		local elf = Missions.byId[elfId]
-		MissionView.set(tracker, {
-			elf = if elf then elf.name else elfId,
-			text = if typeof(text) == "string" then text else "",
-			progress = p / math.max(g, 1),
-			count = if g > 1 then `{Format.short(p)}/{Format.short(g)}` else `{p}/{g}`,
-			done = p >= g,
-		})
-		if not trackerShown then
-			trackerShown = true
-			tracker.root.Visible = true
-			tracker.scale.Scale = 0
-			tween(tracker.scale, 0.3, { Scale = hudScale }, Enum.EasingStyle.Back)
+		if MAKE_KEYS[input.KeyCode] then
+			make()
+			startHold(input.KeyCode.Name)
+		elseif DELIVER_KEYS[input.KeyCode] and not sleighPrompt then
+			deliver()
 		end
-	end
-	for _, attribute in { "MissionElf", "MissionText", "MissionGoal", "MissionProgress" } do
-		player:GetAttributeChangedSignal(attribute):Connect(refreshTracker)
-	end
-	ClientSettings.onChanged("TaskTracker", function()
-		refreshTracker()
 	end)
-	refreshTracker()
+	UserInputService.InputEnded:Connect(function(input)
+		if MAKE_KEYS[input.KeyCode] then
+			stopHold(input.KeyCode.Name)
+		end
+	end)
 
-	-- Twinkling lights.
-	task.spawn(function()
-		local phase = 0
-		while true do
-			blink(hud.moneyLights, phase)
-			phase = 1 - phase
-			task.wait(BLINK_INTERVAL)
+	remotes:WaitForChild("Delivered").OnClientEvent:Connect(function(gifts: number, coins: number, auto: boolean)
+		floatAt(money.Coins, "+" .. Format.short(coins), COLORS.good, 38)
+		if not auto then
+			Folk.toast(overlay, "Delivered " .. Format.short(gifts) .. " gifts!", COLORS.good)
 		end
 	end)
+	remotes:WaitForChild("Notify").OnClientEvent:Connect(function(text: string, kind: string)
+		Folk.toast(overlay, text, COLORS[kind] or COLORS.info)
+	end)
+
 end
 
 return Hud

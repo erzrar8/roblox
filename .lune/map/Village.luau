@@ -1,478 +1,466 @@
---!strict
--- Zone 1, the Elf Village: a snowy basin north of the Zone 1 gate with a candy-snow field (worth 3x),
--- gingerbread houses, glowing lanterns, giant candy canes, a big Christmas tree and three elves who
--- hand out missions. Spawn.luau owns the terrain; this module provides the village layout and builds
--- everything standing on it.
---
--- Same grid as Spawn.luau: 1 cell = 4 studs, cell (x, z) covers X in [4x, 4x+4], Z in [4z, 4z+4].
-
+--!nonstrict
+-- North Pole village around the workshop: spawn plaza, leaderboard, big tree, gingerbread huts, pond, cocoa stand,
+-- gift mountain, lamp/candy-cane lines, pines.
 local roblox = require("@lune/roblox")
-local Builder = require("./Builder")
+local Util = require("./Util")
+local Props = require("./Props")
+local Terrain = require("./Terrain")
+local Layout = require("./Layout")
 
-local Instance = roblox.Instance
 local Vector3 = roblox.Vector3
 local CFrame = roblox.CFrame
-local Color3 = roblox.Color3
 local Enum = roblox.Enum
 
-local Palette = Builder.Palette
-local block, box, container = Builder.block, Builder.box, Builder.container
-
-type Area = { x0: number, x1: number, z0: number, z1: number }
-
-local VOXEL = 4
-local TILE_HEIGHT = 0.4
-local SEED = 2027
+local C = Util.C
+local container = Util.container
 
 local Village = {}
+local HALF = Layout.HALF
+local SP = Layout.SPAWN
 
--- Basin (in cells), a rounded rectangle like the spawn island.
-Village.RX, Village.RZ, Village.CZ = 32.5, 30.5, -106
--- Only this outer part of the basin gets terraces; the village itself is flat.
-Village.RIM = 0.88
-Village.PLAZA = { x0 = -8, x1 = 7, z0 = -90, z1 = -80 } :: Area
-Village.FIELD = { x0 = -20, x1 = 19, z0 = -125, z1 = -96 } :: Area
--- Paved path from the canyon, through the plaza, to the candy field.
-Village.PATH_Z0, Village.PATH_Z1 = Village.FIELD.z1 + 1, -78
-Village.BOUNDS = { x0 = -33, x1 = 32, z0 = -137, z1 = -76 } :: Area
-
-local TREE_CENTER = Vector3.new(0, TILE_HEIGHT, -338)
-
-type HouseSpec = { position: any, facing: any }
-local HOUSES: { HouseSpec } = {
-	{ position = Vector3.new(-52, 0, -324), facing = Vector3.new(1, 0, 0) },
-	{ position = Vector3.new(-52, 0, -352), facing = Vector3.new(1, 0, 0) },
-	{ position = Vector3.new(52, 0, -324), facing = Vector3.new(-1, 0, 0) },
-	{ position = Vector3.new(52, 0, -352), facing = Vector3.new(-1, 0, 0) },
-	{ position = Vector3.new(-102, 0, -440), facing = Vector3.new(1, 0, 0) },
-	{ position = Vector3.new(102, 0, -440), facing = Vector3.new(-1, 0, 0) },
-}
-
-type ElfSpec = { id: string, name: string, from: any, to: any }
--- Elves pace between two points; ids must match src/shared/Missions.luau.
-local ELVES: { ElfSpec } = {
-	{ id = "Jingle", name = "Jingle", from = Vector3.new(-39, 0, -320), to = Vector3.new(-39, 0, -356) },
-	{ id = "Tinsel", name = "Tinsel", from = Vector3.new(39, 0, -320), to = Vector3.new(39, 0, -356) },
-	{ id = "Sprinkles", name = "Sprinkles", from = Vector3.new(14, 0, -369), to = Vector3.new(34, 0, -369) },
-}
-
-local CANDY_COLORS = { Palette.CandyPink, Palette.CandyMint, Palette.CandyLemon, Palette.CandyLavender, Palette.CandySky }
-local GUMDROPS = { Palette.CandyRed, Palette.GiftGreen, Palette.ElfYellow, Color3.fromRGB(150, 90, 230), Color3.fromRGB(60, 150, 240) }
-local ORNAMENTS = { Palette.CandyRed, Palette.Gold, Color3.fromRGB(70, 150, 255), Color3.fromRGB(240, 110, 210) }
-local LANTERNS = { Palette.CandyRed, Palette.ElfYellow, Palette.GiftGreen }
-
-local function inArea(area: Area, x: number, z: number, margin: number?): boolean
-	local m = margin or 0
-	return x >= area.x0 - m and x <= area.x1 + m and z >= area.z0 - m and z <= area.z1 + m
-end
-
-function Village.distance(x: number, z: number, grow: number?): number
-	local g = grow or 0
-	local nx = (x + 0.5) / (Village.RX + g)
-	local nz = (z + 0.5 - Village.CZ) / (Village.RZ + g)
-	return (nx ^ 4 + nz ^ 4) ^ 0.25
-end
-
-function Village.isPath(x: number, z: number, margin: number?): boolean
-	local m = margin or 0
-	return x >= -2 - m and x <= 1 + m and z >= Village.PATH_Z0 and z <= Village.PATH_Z1
-end
-
-local function isHouse(x: number, z: number): boolean
-	for _, house in HOUSES do
-		local hx, hz = house.position.X // VOXEL, house.position.Z // VOXEL
-		if math.abs(x - hx) <= 3 and math.abs(z - hz) <= 3 then
-			return true
+-- ---------------------------------------------------------------------------------------------
+local function gingerHut(parent, x, z, deg, wallColor, roofColor, name)
+	local roofA, roofB = roofColor, Util.shade(roofColor, 0.78)
+	local m = container("Model", name or "GingerbreadHut", parent)
+	local F = Util.frame(m, Util.yaw(x, 0, z, deg))
+	local h = 11
+	F.slab(-10, 0, -8, 10, 0.6, 8, C.snowShade, { name = "Foundation", studs = true })
+	F.base(0, 0.6, 0, 18, h, 14, wallColor, { name = "Walls" })
+	for _, c in { { -9, -7 }, { 9, -7 }, { -9, 7 }, { 9, 7 } } do
+		F.base(c[1], 0.6, c[2], 1.2, h, 1.2, C.white, { name = "CornerIcing" })
+	end
+	F.base(0, 6, 7.15, 18.4, 0.8, 0.4, C.white, { name = "IcingBand", collide = false })
+	F.base(0, 6, -7.15, 18.4, 0.8, 0.4, C.white, { name = "IcingBand", collide = false })
+	F.base(9.15, 6, 0, 0.4, 0.8, 14.4, C.white, { name = "IcingBand", collide = false })
+	F.base(-9.15, 6, 0, 0.4, 0.8, 14.4, C.white, { name = "IcingBand", collide = false })
+	-- door (front +Z), steps, candy frame
+	F.base(0, 0.6, 7.2, 6.6, 8.6, 0.5, C.white, { name = "DoorFrame", collide = false })
+	F.base(0, 0.6, 7.45, 5, 8, 0.4, C.gingerDark, { name = "Door", collide = false })
+	F.base(0, 8.6, 7.4, 7.6, 1.2, 0.8, roofA, { name = "DoorCap", collide = false })
+	F.base(1.6, 4, 7.8, 0.7, 0.7, 0.5, C.gold, { name = "Knob", collide = false })
+	F.base(0, 0.6, 9, 8, 0.5, 2, C.creamDark, { name = "Step" })
+	-- peppermint posts
+	for _, px in { -4.2, 4.2 } do
+		for k = 0, 3 do
+			F.base(px, 0.6 + k * 2.2, 8.2, 1.2, 2.2, 1.2, k % 2 == 0 and C.red or C.white, { name = "Peppermint" })
 		end
 	end
-	return false
-end
-
--- Cells that must stay flat (plaza, field, path, house plots).
-function Village.isFlat(x: number, z: number): boolean
-	return inArea(Village.PLAZA, x, z, 1) or inArea(Village.FIELD, x, z, 1) or Village.isPath(x, z, 1) or isHouse(x, z)
-end
-
--- Ground kind for a cell inside the basin: stone, candy (field), villagesnow (kept clear) or snow (rim).
-function Village.kindAt(x: number, z: number): string
-	if inArea(Village.PLAZA, x, z) or Village.isPath(x, z) then
-		return "stone"
-	elseif inArea(Village.FIELD, x, z) then
-		return "candy"
-	elseif Village.distance(x, z) <= Village.RIM or Village.isFlat(x, z) then
-		return "villagesnow"
+	-- windows
+	for _, wx in { -5.6, 5.6 } do
+		F.base(wx, 4.6, 7.2, 3.8, 3.8, 0.5, C.white, { name = "WindowFrame", collide = false })
+		F.base(wx, 5.0, 7.45, 3, 3, 0.4, C.ice, { name = "Window", collide = false })
+		F.base(wx, 5.0, 7.7, 0.4, 3, 0.3, C.white, { name = "WindowBar", collide = false })
+		F.base(wx, 6.4, 7.7, 3, 0.4, 0.3, C.white, { name = "WindowBar", collide = false })
+		F.base(wx - 2.4, 4.6, 7.4, 0.9, 3.8, 0.4, roofA, { name = "Shutter", collide = false })
+		F.base(wx + 2.4, 4.6, 7.4, 0.9, 3.8, 0.4, roofA, { name = "Shutter", collide = false })
 	end
-	return "snow"
-end
-
-local function cellCenter(x: number, z: number, y: number): any
-	return Vector3.new(x * VOXEL + VOXEL / 2, y, z * VOXEL + VOXEL / 2)
-end
-
-local function facingFrame(position: any, facing: any): any
-	return CFrame.new(position) * CFrame.Angles(0, math.atan2(-facing.X, -facing.Z), 0)
-end
-
--- Local builder: parts placed relative to `origin`.
-local function kit(parent: any, origin: any)
-	return function(name: string, size: any, offset: any, color: any, options: Builder.BlockOptions?): any
-		local opts: Builder.BlockOptions = options or {}
-		opts.name = name
-		local cf = if typeof(offset) == "CFrame" then origin * offset else origin * CFrame.new(offset)
-		return block(parent, size, cf, color, opts)
+	for _, side in { -1, 1 } do
+		F.base(side * 9.2, 4.6, 0, 0.5, 3.8, 3.8, C.white, { name = "WindowFrame", collide = false })
+		F.base(side * 9.4, 5.0, 0, 0.4, 3, 3, C.ice, { name = "Window", collide = false })
 	end
-end
-
-local function buildTiles(parent: any)
-	local rng = Builder.rng(SEED)
-	local function tile(x: number, z: number, color: any)
-		block(parent, Vector3.new(3.6, TILE_HEIGHT, 3.6), CFrame.new(cellCenter(x, z, TILE_HEIGHT / 2)), color, { name = "Tile" })
-	end
-	local function paving(): any
-		return if rng.chance(0.35) then Palette.VillageTileAlt else Palette.VillageTile
-	end
-	local P = Village.PLAZA
-	for x = P.x0, P.x1 do
-		for z = P.z0, P.z1 do
-			local onEdge = x == P.x0 or x == P.x1 or z == P.z0 or z == P.z1
-			local opening = (z == P.z0 or z == P.z1) and x >= -2 and x <= 1
-			tile(x, z, if onEdge and not opening then Palette.Chocolate else paving())
+	-- stepped frosting roof
+	local y = 0.6 + h
+	for i = 0, 3 do
+		local rw, rd = 22 - 4 * i, 18 - 4 * i
+		if rd < 2 then
+			rd = 2
 		end
+		F.base(0, y, 0, rw, 2.6, rd, i % 2 == 0 and roofA or roofB, { name = "RoofLayer" })
+		F.base(0, y + 2.6, 0, rw - 0.6, 0.5, rd - 0.6, C.snow, { name = "RoofSnow", studs = true, collide = false })
+		y += 3
 	end
-	for z = Village.PATH_Z1, Village.PATH_Z0, -1 do
-		if not inArea(P, 0, z) then
-			for x = -2, 1 do
-				tile(x, z, if x == -2 or x == 1 then Palette.Chocolate else paving())
-			end
-		end
+	-- gumdrops along the lowest eave
+	local colors = { C.red, C.green, C.yellow, C.blue, C.orange, C.purple }
+	for k = 0, 6 do
+		F.base(-9 + k * 3, 0.6 + h + 3.1, 8, 1.4, 1.4, 1.4, colors[k % #colors + 1], { name = "Gumdrop", collide = false })
 	end
+	-- chimney
+	F.base(5, 0.6 + h + 3, -2, 3, 6, 3, C.redDark, { name = "Chimney" })
+	F.base(5, 0.6 + h + 9, -2, 3.8, 0.6, 3.8, C.dark, { name = "ChimneyCap", collide = false })
+	F.base(5, 0.6 + h + 9.6, -2, 3, 0.4, 3, C.snow, { name = "ChimneySnow", collide = false })
+	-- little lantern by the door
+	local lp = F.point(-6.5, 0.6, 9.6)
+	F.base(-6.5, 0.6, 9.6, 0.8, 3.4, 0.8, C.dark, { name = "LanternPost" })
+	Props.lantern(m, lp.X, lp.Y + 3.4, lp.Z, false)
+	return m
 end
 
-local function candyCane(parent: any, base: any, scale: number, facing: any)
-	local model = container("Model", "CandyCane", parent)
-	local p = kit(model, facingFrame(base, facing))
-	local u = scale
-	local spots = {}
-	for i = 0, 6 do
-		table.insert(spots, Vector3.new(0, (i + 0.5) * u, 0))
+local function elfShed(parent, x, z, deg)
+	-- smaller green workshop shed with a gold star
+	local m = container("Model", "ElfShed", parent)
+	local F = Util.frame(m, Util.yaw(x, 0, z, deg))
+	F.base(0, 0, 0, 14, 9, 11, C.green, { name = "Walls" })
+	F.base(0, 0, 5.6, 14.4, 1, 0.5, C.white, { name = "Skirting", collide = false })
+	F.base(0, 0, 5.7, 5, 7.4, 0.4, C.woodDark, { name = "Door", collide = false })
+	F.base(0, 7.4, 5.7, 6, 0.8, 0.6, C.white, { name = "DoorCap", collide = false })
+	F.base(-4.6, 3.6, 5.7, 3, 3, 0.4, C.yellow, { name = "Window", collide = false })
+	F.base(4.6, 3.6, 5.7, 3, 3, 0.4, C.yellow, { name = "Window", collide = false })
+	for i = 0, 4 do
+		local rw, rd = 16 - 3 * i, 13 - 3 * i
+		F.base(0, 9 + i * 2.4, 0, rw, 2.4, math.max(rd, 2), i % 2 == 0 and C.red or C.redDark, { name = "RoofLayer" })
+		F.base(0, 11.4 + i * 2.4, 0, rw - 0.6, 0.5, math.max(rd, 2) - 0.6, C.snow, { name = "RoofSnow", studs = true, collide = false })
 	end
-	for _, spot in { Vector3.new(0.9, 7.2, 0), Vector3.new(1.8, 7.0, 0), Vector3.new(2.2, 6.1, 0), Vector3.new(2.2, 5.2, 0) } do
-		table.insert(spots, spot * u)
-	end
-	for i, spot in spots do
-		p("Cane", Vector3.new(u, u, u), spot, if i % 2 == 0 then Palette.Icing else Palette.CandyRed)
-	end
+	F.base(0, 21.4, 0, 1.2, 2, 1.2, C.goldDark, { name = "StarPole" })
+	F.base(0, 22.6, 0, 3, 1, 1, C.gold, { name = "Star", neon = true })
+	F.base(0, 22.6, 0, 1, 3, 1, C.gold, { name = "Star", neon = true })
+	return m
 end
 
-local function lantern(parent: any, base: any, color: any)
-	local model = container("Model", "Lantern", parent)
-	local p = kit(model, CFrame.new(base))
-	p("Base", Vector3.new(1.6, 0.8, 1.6), Vector3.new(0, 0.4, 0), Palette.Chocolate)
-	p("Post", Vector3.new(0.6, 6.4, 0.6), Vector3.new(0, 4, 0), Palette.Chocolate)
-	p("CapBottom", Vector3.new(1.6, 0.35, 1.6), Vector3.new(0, 7.3, 0), Palette.Gold, { studs = false })
-	local glow = p("Paper", Vector3.new(1.4, 1.9, 1.4), Vector3.new(0, 8.4, 0), color, { material = Enum.Material.Neon, studs = false })
-	p("CapTop", Vector3.new(1.6, 0.35, 1.6), Vector3.new(0, 9.5, 0), Palette.Gold, { studs = false })
-	p("Snow", Vector3.new(1.9, 0.4, 1.9), Vector3.new(0, 9.85, 0), Palette.Snow)
-	local light = Instance.new("PointLight")
-	light.Color = color
-	light.Range = 16
-	light.Brightness = 1.1
-	light.Parent = glow
-end
-
-local function gift(p: any, offset: any, size: any, color: any, ribbon: any)
-	p("Gift", size, offset, color, { studs = false })
-	p("Ribbon", Vector3.new(size.X + 0.06, size.Y + 0.06, 0.3), offset, ribbon, { studs = false })
-	p("Ribbon", Vector3.new(0.3, size.Y + 0.06, size.Z + 0.06), offset, ribbon, { studs = false })
-end
-
-local function christmasTree(parent: any)
-	local model = container("Model", "ChristmasTree", parent)
-	local rng = Builder.rng(SEED + 1)
-	local p = kit(model, CFrame.new(TREE_CENTER))
-	p("Trunk", Vector3.new(2.4, 2.6, 2.4), Vector3.new(0, 1.3, 0), Palette.Trunk)
-	local tiers = { { 15, 3.6 }, { 12, 3.6 }, { 9, 3.6 }, { 6.2, 3.4 }, { 3.4, 3 } }
-	local y = 2.4
-	for i, tier in tiers do
-		local w, h = tier[1], tier[2]
-		p("Tier", Vector3.new(w, h, w), Vector3.new(0, y + h / 2, 0), if i % 2 == 0 then Palette.TreeGreenLight else Palette.TreeGreen)
-		p("TierSnow", Vector3.new(w + 0.2, 0.4, w + 0.2), Vector3.new(0, y + h - 0.2, 0), Palette.Snow)
-		if w > 4 then
-			for k = 0, 7 do
-				local side = k % 4
-				local along = rng.range(-w / 2 + 0.8, w / 2 - 0.8)
-				local out = w / 2 + 0.3
-				local offset = if side == 0 then Vector3.new(along, 0, -out)
-					elseif side == 1 then Vector3.new(out, 0, along)
-					elseif side == 2 then Vector3.new(along, 0, out)
-					else Vector3.new(-out, 0, along)
-				local ornament = p("Ornament", Vector3.new(0.9, 0.9, 0.9), offset + Vector3.new(0, y + rng.range(0.6, h - 1), 0), ORNAMENTS[rng.int(1, #ORNAMENTS)], {
-					material = Enum.Material.Neon,
-					studs = false,
-				})
-				ornament.CastShadow = false
-			end
-		end
-		y += h
-	end
-	local star = p("Star", Vector3.new(2.2, 2.2, 0.7), CFrame.new(0, y + 1.1, 0) * CFrame.Angles(0, 0, math.rad(45)), Palette.Gold, {
-		material = Enum.Material.Neon,
-		studs = false,
-	})
-	p("Star", Vector3.new(2.2, 2.2, 0.7), CFrame.new(0, y + 1.1, 0), Palette.Gold, { material = Enum.Material.Neon, studs = false })
-	local light = Instance.new("PointLight")
-	light.Color = Palette.Gold
-	light.Range = 24
-	light.Brightness = 1.5
-	light.Parent = star
-
-	local gifts = {
-		{ Vector3.new(-6.5, 1, -5), Vector3.new(2, 2, 2), Palette.CandyRed, Palette.Icing },
-		{ Vector3.new(6, 0.8, -5.5), Vector3.new(2.2, 1.6, 1.8), Palette.GiftGreen, Palette.Gold },
-		{ Vector3.new(-5.5, 0.7, 6), Vector3.new(1.6, 1.4, 1.6), Palette.Gold, Palette.CandyRed },
-		{ Vector3.new(6.2, 1.1, 5.4), Vector3.new(1.8, 2.2, 1.8), Color3.fromRGB(60, 150, 240), Palette.Icing },
-	}
-	for _, g in gifts do
-		gift(p, g[1], g[2], g[3], g[4])
-	end
-end
-
-local function house(parent: any, spec: HouseSpec, rng: Builder.Rng)
-	local model = container("Model", "GingerbreadHouse", parent)
-	local p = kit(model, facingFrame(spec.position, spec.facing))
-	local W, D = 12, 10
-
-	p("Base", Vector3.new(W + 0.6, 1, D + 0.6), Vector3.new(0, 0.5, 0), Palette.GingerDark)
-	p("Walls", Vector3.new(W, 8, D), Vector3.new(0, 5, 0), Palette.Gingerbread)
-	for _, sx in { -1, 1 } do
-		for _, sz in { -1, 1 } do
-			p("Icing", Vector3.new(0.8, 8, 0.8), Vector3.new(sx * W / 2, 5, sz * D / 2), Palette.Icing)
-		end
-	end
-	-- Icing dripping from the eaves, front and back.
-	for _, sz in { -1, 1 } do
-		for i = -5, 5 do
-			local h = rng.range(0.5, 1.3)
-			p("Drip", Vector3.new(0.9, h, 0.3), Vector3.new(i, 9 - h / 2, sz * (D / 2 + 0.15)), Palette.Icing, { studs = false })
-		end
-	end
-
-	-- Door with an icing frame.
-	p("Door", Vector3.new(3, 5, 0.4), Vector3.new(0, 3.5, -D / 2 - 0.1), Palette.Chocolate)
-	p("DoorFrame", Vector3.new(3.9, 0.6, 0.5), Vector3.new(0, 6.25, -D / 2 - 0.15), Palette.Icing)
-	for _, sx in { -1, 1 } do
-		p("DoorFrame", Vector3.new(0.5, 5, 0.5), Vector3.new(sx * 1.75, 3.5, -D / 2 - 0.15), Palette.Icing)
-	end
-	p("Knob", Vector3.new(0.4, 0.4, 0.3), Vector3.new(0.9, 3.5, -D / 2 - 0.4), Palette.Gold, { studs = false })
-
-	-- Glowing windows: two at the front, one on each side.
-	local function window(offset: any, sideways: boolean)
-		local frame = if sideways then Vector3.new(0.25, 2.9, 2.9) else Vector3.new(2.9, 2.9, 0.25)
-		local glass = if sideways then Vector3.new(0.3, 2.2, 2.2) else Vector3.new(2.2, 2.2, 0.3)
-		local out = if sideways then Vector3.new(math.sign(offset.X) * 0.08, 0, 0) else Vector3.new(0, 0, -0.08)
-		p("WindowFrame", frame, offset, Palette.Icing)
-		p("Window", glass, offset + out, Palette.WindowGlow, { material = Enum.Material.Neon, studs = false })
-		local bar = if sideways then Vector3.new(0.35, 2.2, 0.25) else Vector3.new(0.25, 2.2, 0.35)
-		local bar2 = if sideways then Vector3.new(0.35, 0.25, 2.2) else Vector3.new(2.2, 0.25, 0.35)
-		p("WindowBar", bar, offset + out * 2, Palette.Icing, { studs = false })
-		p("WindowBar", bar2, offset + out * 2, Palette.Icing, { studs = false })
-	end
-	window(Vector3.new(-3.9, 5, -D / 2 - 0.05), false)
-	window(Vector3.new(3.9, 5, -D / 2 - 0.05), false)
-	window(Vector3.new(-W / 2 - 0.05, 5, 0), true)
-	window(Vector3.new(W / 2 + 0.05, 5, 0), true)
-
-	-- Stepped chocolate roof with icing on every step and gumdrops along the ledges.
-	local steps = { 14, 11, 8, 5, 2 }
-	for i, width in steps do
-		local y = 9 + (i - 1) * 1.4
-		p("Roof", Vector3.new(width, 1.4, D + 2), Vector3.new(0, y + 0.7, 0), Palette.Chocolate)
-		p("RoofIcing", Vector3.new(width + 0.1, 0.35, D + 2.1), Vector3.new(0, y + 1.4 + 0.17, 0), Palette.Icing)
-		if i < #steps then
-			for _, sx in { -1, 1 } do
-				for _, sz in { -1, 1 } do
-					p("Gumdrop", Vector3.new(0.9, 0.8, 0.9), Vector3.new(sx * (width / 2 - 0.75), y + 1.4 + 0.75, sz * (D / 2 + 0.4)), GUMDROPS[rng.int(1, #GUMDROPS)], {
-						studs = false,
-					})
+-- ---------------------------------------------------------------------------------------------
+local function christmasTree(parent, cx, cz)
+	local m = container("Model", "GiantChristmasTree", parent)
+	Util.slab(m, cx - 14, 0, cz - 14, cx + 14, 1, cz + 14, C.white, { name = "Pedestal", studs = true })
+	Util.slab(m, cx - 14.5, 0, cz - 14.5, cx + 14.5, 0.5, cz + 14.5, C.gold, { name = "PedestalTrim", collide = false })
+	local F = Util.frame(m, CFrame.new(cx, 1, cz))
+	F.base(0, 0, 0, 5, 6, 5, C.woodDark, { name = "Trunk" })
+	local y, w = 4, 24
+	local orn = { C.red, C.gold, C.blue, C.candyPink, C.white, C.orange }
+	for k = 1, 5 do
+		F.base(0, y, 0, w, 6, w, k % 2 == 0 and C.pineMid or C.pine, { name = "Tier", collide = k == 1 })
+		F.base(0, y + 6, 0, w - 1.2, 0.6, w - 1.2, C.snow, { name = "Snow", studs = true, collide = false })
+		-- baubles on the rim
+		local o = w / 2
+		for i = -2, 2 do
+			for _, e in { { i * o / 2.2, o + 0.2 }, { i * o / 2.2, -o - 0.2 }, { o + 0.2, i * o / 2.2 }, { -o - 0.2, i * o / 2.2 } } do
+				if (i + k) % 2 == 0 then
+					F.base(e[1], y + 0.6 + ((i * 3 + k) % 3) * 1.2, e[2], 1.5, 1.5, 1.5, orn[(i + k * 2 + 12) % #orn + 1], { name = "Bauble", collide = false })
 				end
 			end
 		end
+		y += 6.6
+		w -= 4.2
 	end
-
-	-- Candy-striped chimney with a puff of smoke.
-	for i = 0, 3 do
-		p("Chimney", Vector3.new(2.2, 2, 2.2), Vector3.new(3.6, 10 + i * 2, 2.2), if i % 2 == 0 then Palette.CandyRed else Palette.Icing)
+	F.base(0, y - 0.6, 0, 3, 4, 3, C.pine, { name = "Tip", collide = false })
+	F.base(0, y + 3.4, 0, 1.4, 4, 1.4, C.goldDark, { name = "StarPole", collide = false })
+	F.base(0, y + 6, 0, 5, 1.6, 1.6, C.gold, { name = "Star", neon = true, collide = false })
+	F.base(0, y + 6, 0, 1.6, 1.6, 5, C.gold, { name = "Star", neon = true, collide = false })
+	F.base(0, y + 7.6, 0, 1.6, 4.6, 1.6, C.gold, { name = "Star", neon = true, collide = false })
+	F.base(0, y + 4.6, 0, 1.6, 1.4, 1.6, C.gold, { name = "Star", neon = true, collide = false })
+	-- string lights from the tip to the pedestal corners
+	local top = Vector3.new(cx, y + 3, cz)
+	for k, c in { { 1, 1 }, { -1, 1 }, { 1, -1 }, { -1, -1 } } do
+		Props.stringLights(m, top, Vector3.new(cx + c[1] * 13, 6, cz + c[2] * 13), 0.5, 4, k)
 	end
-	p("ChimneyCap", Vector3.new(2.8, 0.6, 2.8), Vector3.new(3.6, 17.3, 2.2), Palette.Icing)
-	for i, puff in { { 0, 18.8, 1.6 }, { 0.6, 20.4, 1.3 }, { 1.4, 21.9, 1 } } do
-		local smoke = p("Smoke", Vector3.new(puff[3], puff[3] * 0.85, puff[3]), Vector3.new(3.6 + puff[1], puff[2], 2.2 + i * 0.3), Color3.fromRGB(232, 236, 242), {
-			transparency = 0.25,
-			canCollide = false,
-			studs = false,
-		})
-		smoke.CastShadow = false
-	end
-
-	candyCane(model, (facingFrame(spec.position, spec.facing) * CFrame.new(2.9, 0, -D / 2 - 1.2)).Position, 0.55, spec.facing)
+	return m
 end
 
-local function fieldFence(parent: any)
-	local F = Village.FIELD
-	local x0, x1 = F.x0 * VOXEL, (F.x1 + 1) * VOXEL
-	local z0, z1 = F.z0 * VOXEL, (F.z1 + 1) * VOXEL
-	local fence = container("Model", "CandyFence", parent)
-	local function run(a: any, b: any)
-		local delta = b - a
-		local length = math.abs(delta.X) + math.abs(delta.Z)
-		local posts = math.max(1, math.floor(length / 8 + 0.5))
-		for i = 0, posts do
-			local q = a + delta * (i / posts)
-			block(fence, Vector3.new(1.2, 2, 1.2), CFrame.new(q + Vector3.new(0, 1, 0)), Palette.CandyRed, { name = "Post" })
-			block(fence, Vector3.new(1.2, 2, 1.2), CFrame.new(q + Vector3.new(0, 3, 0)), Palette.Icing, { name = "Post" })
-			block(fence, Vector3.new(1.4, 0.6, 1.4), CFrame.new(q + Vector3.new(0, 4.3, 0)), Palette.CandyRed, { name = "PostCap" })
-		end
-		local size = Vector3.new(math.abs(delta.X) + 0.5, 0.5, math.abs(delta.Z) + 0.5)
-		for _, y in { 1.4, 2.9 } do
-			block(fence, size, CFrame.new((a + b) / 2 + Vector3.new(0, y, 0)), Palette.CandyPink, { name = "Rail" })
-		end
+local function leaderboard(parent)
+	local m = container("Model", "LeaderboardStand", parent)
+	local pos = Vector3.new(-24, 0, 90)
+	local origin = CFrame.lookAt(pos, Vector3.new(SP.x, 0, SP.z))
+	local F = Util.frame(m, origin)
+	-- the board's Front (-Z, LookVector) faces the spawn
+	Util.part(m, "LeaderboardBoard", Vector3.new(14, 10, 1), origin * CFrame.new(0, 8, 0), Util.hex("#1B2B52"), { tags = { "LeaderboardBoard" } })
+	F.box(0, 13.4, 0, 15.6, 0.8, 1.8, C.gold, { name = "FrameTop" })
+	F.box(0, 2.6, 0, 15.6, 0.8, 1.8, C.gold, { name = "FrameBottom" })
+	F.box(-7.4, 8, 0, 0.8, 10, 1.8, C.gold, { name = "FrameSide" })
+	F.box(7.4, 8, 0, 0.8, 10, 1.8, C.gold, { name = "FrameSide" })
+	for _, p in { { -7.4, 13.4 }, { 7.4, 13.4 }, { -7.4, 2.6 }, { 7.4, 2.6 } } do
+		F.box(p[1], p[2], -0.8, 1.2, 1.2, 0.5, C.red, { name = "FrameStud", collide = false })
 	end
-	-- Opening on the plaza side.
-	run(Vector3.new(x0, 0, z1), Vector3.new(-8, 0, z1))
-	run(Vector3.new(8, 0, z1), Vector3.new(x1, 0, z1))
-	run(Vector3.new(x0, 0, z0), Vector3.new(x1, 0, z0))
-	run(Vector3.new(x0, 0, z0), Vector3.new(x0, 0, z1))
-	run(Vector3.new(x1, 0, z0), Vector3.new(x1, 0, z1))
+	F.base(0, 13.8, 0, 16, 0.6, 2.2, C.snow, { name = "SnowCap", studs = true, collide = false })
+	for _, px in { -5.5, 5.5 } do
+		F.base(px, 0, 1.6, 1.8, 2.8, 1.8, C.woodDark, { name = "Leg" })
+		F.base(px, 0, 1.6, 2.6, 0.6, 2.6, C.rockDark, { name = "Foot" })
+	end
+	F.base(0, 0.6, 1.6, 12, 1.2, 0.8, C.wood, { name = "Brace" })
+	F.base(0, 0, -2.4, 9, 0.5, 2.4, C.red, { name = "Mat", collide = false })
+	-- lanterns on the top corners, behind the frame plane
+	for _, lx in { -7.4, 7.4 } do
+		local p = F.point(lx, 14.4, 0.6)
+		Props.lantern(m, p.X, p.Y, p.Z, false)
+	end
+	return m
 end
 
--- Voxel elf after the reference: green coat with white collar and cuffs, black belt with a gold buckle,
--- yellow striped trousers, pointy ears and a bright green hat with a white brim. Parts carry a "Limb"
--- attribute so the client (src/client/Elves.luau) can swing arms and legs while the elf walks.
-local function elf(parent: any, spec: ElfSpec)
-	local s = 0.9
-	local model = container("Model", "Elf", parent)
-	model:SetAttribute("ElfId", spec.id)
-	model:SetAttribute("ElfName", spec.name)
-	model:SetAttribute("WalkFrom", spec.from)
-	model:SetAttribute("WalkTo", spec.to)
-	model:SetAttribute("HipY", 2.05 * s)
-	model:SetAttribute("ShoulderY", 4.05 * s)
-
-	local direction = (spec.to - spec.from).Unit
-	local origin = facingFrame(spec.from, direction)
-	local root = block(model, Vector3.new(1, 0.2, 1), origin * CFrame.new(0, 0.1, 0), Palette.ElfGreen, {
-		name = "Root",
-		transparency = 1,
-		canCollide = false,
-		studs = false,
-	})
-	model.PrimaryPart = root
-
-	local function piece(name: string, size: any, offset: any, color: any, limb: string?)
-		local cf = if typeof(offset) == "CFrame" then offset else CFrame.new(offset)
-		local scaled = CFrame.new(cf.Position * s) * cf.Rotation
-		local part = block(model, size * s, origin * scaled, color, { name = name, canCollide = false, studs = false })
-		part.CanQuery = false
-		part.CanTouch = false
-		if limb then
-			part:SetAttribute("Limb", limb)
-		end
+local function pond(parent, cx, cz, w, d)
+	local m = container("Model", "SkatingPond", parent)
+	Util.slab(m, cx - w / 2 - 4, 0, cz - d / 2 - 4, cx + w / 2 + 4, 0.6, cz + d / 2 + 4, C.snow, { name = "PondRim", studs = true })
+	Util.slab(m, cx - w / 2 - 2, 0, cz - d / 2 - 2, cx + w / 2 + 2, 0.9, cz + d / 2 + 2, C.snowBlue, { name = "PondRim2", studs = true })
+	Util.slab(m, cx - w / 2, 0, cz - d / 2, cx + w / 2, 0.8, cz + d / 2, C.ice, { name = "Ice" })
+	local r = Util.rng(808)
+	for i = 1, 9 do
+		local len = r.range(3, 8)
+		local px, pz = cx + r.range(-w / 2 + 6, w / 2 - 6), cz + r.range(-d / 2 + 4, d / 2 - 4)
+		local horiz = r.chance(0.5)
+		Util.slab(m, px, 0.8, pz, px + (horiz and len or 0.4), 0.9, pz + (horiz and 0.4 or len), C.white, { name = "IceCrack", collide = false })
 	end
-
-	for _, side in { -1, 1 } do
-		local limb = if side < 0 then "LegL" else "LegR"
-		piece("Shoe", Vector3.new(1.05, 0.45, 1.3), Vector3.new(side * 0.5, 0.225, -0.12), Palette.ElfShoe, limb)
-		for k = 0, 3 do
-			piece("Leg", Vector3.new(1, 0.4, 1), Vector3.new(side * 0.5, 0.65 + k * 0.4, 0), if k % 2 == 0 then Palette.ElfYellow else Palette.ElfYellowLight, limb)
-		end
+	for k = 0, 7 do
+		local px = cx - w / 2 + 3 + k * (w - 6) / 7
+		Util.base(m, px, 0.9, cz - d / 2 - 3, 2.4, 1.6, 2, C.rock, { name = "Stone" })
+		Util.base(m, px, 2.5, cz - d / 2 - 3, 2.0, 0.4, 1.6, C.snow, { name = "StoneSnow", collide = false })
 	end
-	piece("CoatHem", Vector3.new(2.15, 0.5, 1.12), Vector3.new(0, 2.25, 0), Palette.ElfGreen)
-	piece("Torso", Vector3.new(2, 1.6, 1), Vector3.new(0, 3.3, 0), Palette.ElfGreen)
-	piece("Belt", Vector3.new(2.06, 0.34, 1.06), Vector3.new(0, 2.62, 0), Palette.Coal)
-	piece("Buckle", Vector3.new(0.62, 0.46, 0.1), Vector3.new(0, 2.62, -0.58), Palette.Gold)
-	piece("Collar", Vector3.new(2.1, 0.35, 1.1), Vector3.new(0, 3.95, 0), Palette.Icing)
-	for _, side in { -1, 1 } do
-		piece("CollarTip", Vector3.new(0.55, 0.42, 0.1), CFrame.new(side * 0.36, 3.68, -0.56) * CFrame.Angles(0, 0, side * math.rad(20)), Palette.Icing)
-		piece("Button", Vector3.new(0.16, 0.16, 0.08), Vector3.new(side * 0.32, 3.1, -0.53), Palette.Gold)
+	for _, bx in { cx - 8, cx + 10 } do
+		local F = Util.frame(m, CFrame.new(bx, 0.9, cz + d / 2 + 3.2))
+		F.base(-2.6, 0, 0, 0.8, 1.6, 2, C.dark, { name = "BenchLeg" })
+		F.base(2.6, 0, 0, 0.8, 1.6, 2, C.dark, { name = "BenchLeg" })
+		F.base(0, 1.6, 0, 7, 0.6, 2.4, C.wood, { name = "BenchSeat" })
+		F.base(0, 2.2, 0.9, 7, 1.8, 0.5, C.red, { name = "BenchBack" })
+		F.base(0, 4.0, 0.9, 7.2, 0.4, 0.8, C.snow, { name = "BenchSnow", collide = false })
 	end
-	for _, side in { -1, 1 } do
-		local limb = if side < 0 then "ArmL" else "ArmR"
-		piece("Sleeve", Vector3.new(1, 1.3, 1), Vector3.new(side * 1.5, 3.4, 0), Palette.ElfGreen, limb)
-		piece("Cuff", Vector3.new(1.08, 0.32, 1.08), Vector3.new(side * 1.5, 2.6, 0), Palette.Icing, limb)
-		piece("Hand", Vector3.new(0.9, 0.45, 0.9), Vector3.new(side * 1.5, 2.22, 0), Palette.Skin, limb)
-	end
-	piece("Head", Vector3.new(1.3, 1.3, 1.3), Vector3.new(0, 4.75, 0), Palette.Skin)
-	for _, side in { -1, 1 } do
-		piece("Eye", Vector3.new(0.16, 0.24, 0.1), Vector3.new(side * 0.27, 4.88, -0.66), Palette.Coal)
-		piece("SmileCorner", Vector3.new(0.12, 0.12, 0.1), Vector3.new(side * 0.28, 4.55, -0.66), Palette.Coal)
-		piece("Ear", Vector3.new(0.3, 0.5, 0.3), CFrame.new(side * 0.75, 4.85, 0) * CFrame.Angles(0, 0, -side * math.rad(28)), Palette.Skin)
-		piece("EarTip", Vector3.new(0.2, 0.32, 0.2), CFrame.new(side * 0.95, 5.2, 0) * CFrame.Angles(0, 0, -side * math.rad(40)), Palette.Skin)
-	end
-	piece("Smile", Vector3.new(0.48, 0.12, 0.1), Vector3.new(0, 4.49, -0.66), Palette.Coal)
-	piece("HatBrim", Vector3.new(1.55, 0.36, 1.55), Vector3.new(0, 5.5, 0), Palette.Icing)
-	piece("Hat", Vector3.new(1.3, 0.6, 1.3), Vector3.new(0, 5.95, 0), Palette.ElfHat)
-	piece("HatTip", Vector3.new(0.9, 0.55, 0.9), CFrame.new(0, 6.45, 0.15) * CFrame.Angles(math.rad(14), 0, 0), Palette.ElfHat)
-	piece("HatTip", Vector3.new(0.5, 0.45, 0.5), CFrame.new(0, 6.85, 0.45) * CFrame.Angles(math.rad(30), 0, 0), Palette.ElfHat)
-
-	-- Fixed spot for the server's "Talk" prompt, halfway along the elf's walk (the elf moves client-side).
-	local talk = block(model, Vector3.new(2, 2, 2), CFrame.new((spec.from + spec.to) / 2 + Vector3.new(0, 3, 0)), Palette.ElfGreen, {
-		name = "TalkSpot",
-		transparency = 1,
-		canCollide = false,
-		studs = false,
-	})
-	talk.CanQuery = false
-	talk.CanTouch = false
+	Props.signpost(m, cx, cz - d / 2 - 7, 14, 3.6, "SKATING POND", C.blueDark, 0, 3.6).Parent = m
+	return m
 end
 
-function Village.candyColor(rng: Builder.Rng): any
-	return CANDY_COLORS[rng.int(1, #CANDY_COLORS)]
+local function cocoaStand(parent, x, z, deg)
+	local m = container("Model", "CocoaStand", parent)
+	local F = Util.frame(m, Util.yaw(x, 0, z, deg))
+	F.base(0, 0, -2, 12, 8, 2, C.woodDark, { name = "BackWall" })
+	F.base(0, 0, 1.5, 12, 3.6, 3, C.ginger, { name = "Counter" })
+	F.base(0, 3.6, 1.5, 12.8, 0.5, 3.8, C.cream, { name = "CounterTop", studs = true })
+	for _, px in { -5.6, 5.6 } do
+		F.base(px, 0, 3.4, 0.9, 9, 0.9, C.woodDark, { name = "Post" })
+		F.base(px, 0, -2, 0.9, 9, 0.9, C.woodDark, { name = "Post" })
+	end
+	F.base(0, 9, 0.8, 14, 0.7, 7.4, C.red, { name = "Awning", collide = false })
+	for i = 0, 6 do
+		F.base(-6 + i * 2, 8.0, 4.5, 2, 1.0, 0.5, i % 2 == 0 and C.red or C.white, { name = "AwningFringe", collide = false })
+	end
+	F.base(0, 9.7, 0.8, 12, 0.5, 5.8, C.snow, { name = "AwningSnow", collide = false, studs = true })
+	local sign = F.box(0, 11.6, 3.0, 8, 2, 0.6, C.woodDark, { name = "CocoaSign", collide = false })
+	F.base(0, 10.2, 3.0, 8.4, 0.4, 0.6, C.woodDark, { name = "SignBase", collide = false })
+	Props.textGui(sign, Enum.NormalId.Back, "HOT COCOA", C.white, Util.hex("#4A2A12"), 50)
+	for k = -2, 2, 2 do
+		F.base(k * 1.2, 4.1, 1.5, 1.1, 1.3, 1.1, C.cream, { name = "Mug", collide = false })
+		F.base(k * 1.2, 5.3, 1.5, 0.9, 0.1, 0.9, C.woodDark, { name = "Cocoa", collide = false })
+	end
+	F.base(4, 4.1, 1.5, 2.4, 2, 2, C.red, { name = "Pot", collide = false })
+	return m
 end
 
-function Village.build(parent: any)
-	local village = container("Model", "Village", parent)
-	local rng = Builder.rng(SEED + 2)
-
-	buildTiles(container("Folder", "Tiles", village))
-	christmasTree(village)
-	fieldFence(village)
-
-	local houses = container("Folder", "Houses", village)
-	for _, spec in HOUSES do
-		house(houses, spec, rng)
-	end
-
-	local lanterns = container("Folder", "Lanterns", village)
-	local spots = {
-		Vector3.new(-30, TILE_HEIGHT, -318),
-		Vector3.new(30, TILE_HEIGHT, -318),
-		Vector3.new(-30, TILE_HEIGHT, -358),
-		Vector3.new(30, TILE_HEIGHT, -358),
-		Vector3.new(-10, 0, -372),
-		Vector3.new(10, 0, -372),
-		Vector3.new(-84, 0, -384),
-		Vector3.new(84, 0, -384),
-		Vector3.new(-84, 0, -440),
-		Vector3.new(84, 0, -440),
-		Vector3.new(-84, 0, -496),
-		Vector3.new(84, 0, -496),
+local function giftMountain(parent, cx, cz)
+	local m = container("Model", "GiftMountain", parent)
+	local r = Util.rng(99)
+	local styles = {
+		{ C.red, C.gold }, { C.blue, C.white }, { C.green, C.red }, { C.purple, C.yellow }, { C.orange, C.white }, { C.teal, C.red }, { C.candyPink, C.white },
 	}
-	for i, spot in spots do
-		lantern(lanterns, spot, LANTERNS[(i - 1) % #LANTERNS + 1])
+	local function box(x, y, z, w, h, d, st)
+		Props.present(m, x, y, z, w, h, d, st[1], st[2])
+	end
+	local i = 0
+	for gx = -1, 1 do
+		for gz = -1, 1 do
+			i += 1
+			box(cx + gx * 9.2, 0, cz + gz * 9.2, 9, 8, 9, styles[(i - 1) % #styles + 1])
+		end
+	end
+	for gx = -1, 0 do
+		for gz = -1, 0 do
+			i += 1
+			box(cx + gx * 8.5 + 4.25, 8, cz + gz * 8.5 + 4.25, 8, 7, 8, styles[(i + 2) % #styles + 1])
+		end
+	end
+	box(cx, 15, cz, 7, 6, 7, { C.gold, C.red })
+	Util.base(m, cx - 2, 21.2, cz, 3.6, 2.4, 2, C.red, { name = "BigBow", collide = false })
+	Util.base(m, cx + 2, 21.2, cz, 3.6, 2.4, 2, C.red, { name = "BigBow", collide = false })
+	Util.base(m, cx, 21.2, cz, 2, 2.4, 2.4, C.redDark, { name = "BigBow", collide = false })
+	Props.presentPile(m, cx - 14, cz + 14, 6, 6, r)
+	Props.presentPile(m, cx + 15, cz + 12, 5, 5, r)
+	return m
+end
+
+-- ---------------------------------------------------------------------------------------------
+function Village.build(parent, hall, sleigh)
+	local m = container("Model", "Village", parent)
+	local R = Layout.reserve
+	local r = Util.rng(1224)
+
+	-- keep-outs for the random scatter
+	R(-10, -18, 10, 146)
+	R(-32, 90, 32, 146)
+	R(-70, -94, 70, -8)
+	R(60, -70, 148, -10)
+	R(26, 92, 66, 132)
+	R(-36, 80, -12, 100)
+
+	-- ---- paving ----------------------------------------------------------------------------
+	local paths = container("Model", "Paths", m)
+	Terrain.path(paths, -7, -14, 7, 98, 0.3, "z", 7)
+	do
+		local pl = container("Model", "Plaza", paths)
+		for ix = 0, 6 do
+			for iz = 0, 5 do
+				local x0, z0 = -28 + ix * 8, 96 + iz * 8
+				Util.slab(pl, x0, 0, z0, math.min(x0 + 8, 28), 0.2, z0 + 8, (ix + iz) % 2 == 0 and C.pathA or C.pathB, { name = "PlazaTile" })
+			end
+		end
+		Util.slab(pl, -28.6, 0, 95.4, 28.6, 0.35, 96, C.pathEdge, { name = "PlazaEdge", collide = false })
+	end
+	-- spawn rim (the SpawnLocation itself comes from the project file)
+	Util.slab(m, SP.x - 7.5, 0, SP.z - 7.5, SP.x + 7.5, 0.9, SP.z + 7.5, C.gold, { name = "SpawnRim" })
+	Util.slab(m, SP.x - 6.6, 0.9, SP.z - 6.6, SP.x + 6.6, 0.95, SP.z + 6.6, C.red, { name = "SpawnMat", collide = false })
+	-- west avenue + door path, east connectors
+	Terrain.path(paths, -100, -54, -62, -46, 0.25, "x", 6)
+	Terrain.path(paths, -104, -54, -96, 48, 0.25, "z", 6)
+	Terrain.path(paths, -104, 40, -7, 48, 0.25, "x", 6)
+	Terrain.path(paths, 62, -54, 70, -46, 0.25, "x", 4)
+	Terrain.path(paths, 7, 40, 78, 48, 0.25, "x", 6)
+	Terrain.path(paths, 70, -18, 78, 48, 0.25, "z", 6)
+	Terrain.path(paths, 62, -30, 70, -14, 0.25, "z", 6)
+	Terrain.path(paths, 56, -22, 70, -14, 0.25, "x", 6)
+	R(-106, -56, -60, -44)
+	R(-106, -56, -94, 50)
+	R(-106, 38, -5, 50)
+	R(5, 38, 80, 50)
+	R(68, -20, 80, 50)
+	Terrain.path(paths, -96, -32, -88, -24, 0.25, "x", 4)
+	Terrain.path(paths, -96, 2, -88, 10, 0.25, "x", 4)
+	Terrain.path(paths, -116, -22, -104, -14, 0.25, "x", 4)
+	Terrain.path(paths, -116, 10, -104, 18, 0.25, "x", 4)
+	Terrain.path(paths, 78, 26, 95, 34, 0.25, "x", 4)
+	Util.slab(m, -7, 0, -16, 7, 0.3, -14, C.pathA, { name = "PathToPorch" })
+
+	-- ---- spawn plaza props ------------------------------------------------------------------
+	leaderboard(m)
+	christmasTree(m, 46, 112)
+	for _, lx in { -26, 26 } do
+		Props.lampPost(m, lx, 134, lx < 0 and 0 or 180, true)
+		Props.lampPost(m, lx, 98, lx < 0 and 0 or 180, true)
+	end
+	-- welcome arch behind the spawn (text faces north)
+	do
+		local am = container("Model", "WelcomeArch", m)
+		local F = Util.frame(am, Util.yaw(0, 0, 132, 180))
+		for _, ax in { -12, 12 } do
+			for k = 0, 8 do
+				F.base(ax, k * 2, 0, 2.6, 2, 2.6, k % 2 == 0 and C.red or C.white, { name = "ArchPost" })
+			end
+			F.base(ax, 18, 0, 3.4, 1, 3.4, C.gold, { name = "ArchCap" })
+		end
+		local board = F.box(0, 20, 0, 26, 5, 1.2, C.blueDark, { name = "ArchSign" })
+		Props.textGui(board, Enum.NormalId.Back, "NORTH POLE", C.white, Util.hex("#12305E"), 50)
+		F.base(0, 22.5, 0, 27, 0.6, 1.8, C.snow, { name = "ArchSnow", studs = true, collide = false })
+		F.base(0, 17.2, 0, 27, 0.6, 1.8, C.gold, { name = "ArchTrim", collide = false })
+	end
+	Props.presentPile(m, -18, 124, 5, 8, r)
+	Props.presentPile(m, 18, 126, 5, 8, r)
+	Props.snowman(m, -20, 108, 20, 1.1)
+	Props.snowman(m, 22, 100, -30, 0.9)
+	Props.fence(m, -28, 138, 28, 138, 4, C.red, C.white, 4, "PlazaFence")
+
+	-- ---- main path dressing -------------------------------------------------------------------
+	local line = container("Model", "PathDressing", m)
+	local zs = { 82, 54, 26, 0 }
+	for _, z in zs do
+		Props.lampPost(line, -11.5, z, 0, true)
+		Props.lampPost(line, 11.5, z, 180, true)
+	end
+	for i = 1, #zs - 1 do
+		Props.stringLights(line, Vector3.new(-11.5, 9.6, zs[i]), Vector3.new(-11.5, 9.6, zs[i + 1]), 2.4, 5, i)
+		Props.stringLights(line, Vector3.new(11.5, 9.6, zs[i]), Vector3.new(11.5, 9.6, zs[i + 1]), 2.4, 5, i + 2)
+	end
+	local z = 90
+	while z > -8 do
+		Props.candyCane(line, -8.8, z, 6 + (math.floor(z / 12) % 2) * 2, 0)
+		Props.candyCane(line, 8.8, z, 6 + (math.floor(z / 12) % 2) * 2, 180)
+		z -= 12
+	end
+	Props.snowman(line, -17, 66, 10, 1)
+	Props.snowman(line, -14, 70, -10, 0.7)
+	Props.snowman(line, 19, 30, -20, 1.2)
+	Props.snowman(line, 14, 32, 10, 0.8)
+	Props.candyCane(line, -15, -10, 14, 0)
+	Props.candyCane(line, 15, -10, 14, 180)
+	Props.signpost(line, -21, 53, 12, 3, "< ELF VILLAGE", C.blueDark, 0, 3).Parent = line
+	Props.signpost(line, 21, 53, 12, 3, "SLEIGH DOCK >", C.red, 0, 3).Parent = line
+
+	-- ---- west village -------------------------------------------------------------------------
+	gingerHut(m, -80, -28, -90, C.ginger, C.candyPink, "GingerbreadHutA")
+	gingerHut(m, -80, 6, -90, Util.hex("#C47A34"), C.red, "GingerbreadHutB")
+	gingerHut(m, -122, -18, 90, C.ginger, Util.hex("#2FA84F"), "GingerbreadHutC")
+	elfShed(m, -122, 14, 90)
+	R(-92, -40, -68, -14)
+	R(-92, -6, -68, 18)
+	R(-134, -30, -110, -6)
+	R(-132, 6, -112, 22)
+	Props.presentPile(m, -96, -4, 4, 6, r)
+	Props.snowman(m, -97, 22, -80, 1)
+	cocoaStand(m, -40, 32, 0)
+	R(-48, 24, -32, 38)
+	pond(m, -70, 82, 40, 26)
+	R(-96, 52, -40, 112)
+	Props.lampPost(m, -94.6, 20, 180, true)
+	Props.lampPost(m, -94.6, -30, 180, true)
+	Props.lampPost(m, -94.6, 60, 180, true)
+	for _, zz in { -20, 10, 36 } do
+		Props.candyCane(m, -94.4, zz, 6, 180)
 	end
 
-	local canes = container("Folder", "CandyCanes", village)
-	for _, side in { -1, 1 } do
-		candyCane(canes, Vector3.new(side * 13, 0, -312), 1.6, Vector3.new(0, 0, 1))
-		candyCane(canes, Vector3.new(side * 13, 0, -378), 1.1, Vector3.new(0, 0, 1))
+	-- ---- east village -------------------------------------------------------------------------
+	gingerHut(m, 104, 30, -90, Util.hex("#B3652B"), C.blue, "GingerbreadHutD")
+	R(92, 18, 116, 44)
+	giftMountain(m, 100, 92)
+	R(80, 70, 124, 114)
+	Props.lampPost(m, 82, 36, 0, true)
+	Props.lampPost(m, 66, 52, 180, true)
+	Props.lampPost(m, 30, 52, 180, true)
+	Props.snowman(m, 70, 70, 30, 1)
+	Props.snowman(m, 78, 66, 0, 0.8)
+
+	-- ---- pines (first, so drifts and rocks fit around them) ---------------------------------------
+	local trees = container("Model", "Trees", m)
+	local function tryTree(x, z, s)
+		if math.abs(x) > HALF - 6 or math.abs(z) > HALF - 6 then
+			return false
+		end
+		if Layout.blocked(x, z, 3 + s * 2.5) then
+			return false
+		end
+		Props.pine(trees, x, z, s, r)
+		Layout.reserve(x - 3 * s, z - 3 * s, x + 3 * s, z + 3 * s)
+		return true
+	end
+	for t = -HALF + 8, HALF - 8, 15 do
+		for _, p in { { t, -HALF + 8 }, { t, HALF - 8 }, { -HALF + 8, t }, { HALF - 8, t } } do
+			tryTree(p[1] + r.range(-3, 3), p[2] + r.range(-3, 3), r.range(1.2, 1.6))
+		end
+	end
+	local clusters, ctries = 0, 0
+	while clusters < 40 and ctries < 1500 do
+		ctries += 1
+		local cx, cz = r.range(-HALF + 16, HALF - 16), r.range(-HALF + 16, HALF - 16)
+		if not Layout.blocked(cx, cz, 5) then
+			local n = r.int(3, 5)
+			local ok = 0
+			for _ = 1, n do
+				local a, dist = r.range(0, math.pi * 2), r.range(2, 10)
+				if tryTree(cx + math.cos(a) * dist, cz + math.sin(a) * dist, r.range(0.8, 1.3)) then
+					ok += 1
+				end
+			end
+			if ok > 0 then
+				clusters += 1
+			end
+		end
 	end
 
-	local elves = container("Model", "Elves", village)
-	elves.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
-	for _, spec in ELVES do
-		elf(elves, spec)
+	-- ---- snow drifts (low, off the paths) -----------------------------------------------------
+	local drifts = container("Model", "Drifts", m)
+	local placed, tries = 0, 0
+	while placed < 22 and tries < 600 do
+		tries += 1
+		local dx, dz = r.range(-HALF + 14, HALF - 14), r.range(-HALF + 14, HALF - 14)
+		local w, d, h = r.range(10, 20), r.range(8, 14), r.range(2.2, 4.2)
+		if not Layout.blocked(dx, dz, math.max(w, d) / 2) then
+			Props.drift(drifts, dx, dz, w, d, h)
+			Layout.reserve(dx - w / 2, dz - d / 2, dx + w / 2, dz + d / 2)
+			placed += 1
+		end
 	end
 
-	return village
+	-- ---- rocks ----------------------------------------------------------------------------------
+	local rocks = container("Model", "Rocks", m)
+	placed, tries = 0, 0
+	while placed < 12 and tries < 600 do
+		tries += 1
+		local rx, rz = r.range(-HALF + 10, HALF - 10), r.range(-HALF + 10, HALF - 10)
+		if not Layout.blocked(rx, rz, 5) then
+			Props.rockPile(rocks, rx, rz, r.range(0.9, 1.5), r)
+			Layout.reserve(rx - 4, rz - 4, rx + 4, rz + 4)
+			placed += 1
+		end
+	end
+	return m
 end
 
 return Village
