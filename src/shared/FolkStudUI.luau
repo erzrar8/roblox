@@ -1,3 +1,5 @@
+--!nocheck
+-- Folk Stud UI kit (from the folk-stud-ui skill, scripts/FolkStudUI.lua), plus an Upgrades screen and the game HUD for this game.
 --[[ FolkStudUI (ModuleScript): white stud menus for Roblox.
 	M.shop, M.quests, M.backpack, M.index, M.settings, M.rebirth and M.hud, each (parent, cfg), build a ScreenGui. Call them from Studio in Edit mode so the GUI is editable in StarterGui,
 	or at runtime. Nothing at runtime depends on rebuilding: M.live(gui, handlers) finds everything by attribute.
@@ -663,7 +665,7 @@ function M.rebirth(parent, d)
 	local fill = rect(bar, "Fill", 0, 0, 5, 63, 4, 3); grad(fill, hex("00C8FF"), hex("0088FF"))
 	text(s, "BarText", d.barText, 412, 386, 41, 5)
 	sticker(s, "BarIcon", d.barIcon or M.ART.star, 706, 385, 92, 6)
-	local r = button(s, "Rebirth", 177, 449, 238, 81, 16, M.COLOR.lime, 3, { action = "rebirth" })
+	local r = button(s, "Rebirth", d.skip and 177 or 293, 449, 238, 81, 16, M.COLOR.lime, 3, { action = "rebirth" })
 	text(r, "Label", "Rebirth", 119, 38.5, 53, 5)
 	if d.skip then
 		local k = button(s, "Skip", 437, 453, 215, 73, 16, M.COLOR.purple, 3, { action = "skip" })
@@ -707,6 +709,174 @@ function M.setBar(gui, frac, secs)
 		TS:Create(bar.Fill, TweenInfo.new(secs, Enum.EasingStyle.Quad), { Size = a }):Play()
 		TS:Create(bar.FillEdge, TweenInfo.new(secs, Enum.EasingStyle.Quad), { Size = b }):Play()
 	else bar.Fill.Size = a; bar.FillEdge.Size = b end
+end
+
+------------------------------------------------------------------ upgrades (added for this game): rows like quests, with a level bar, the next value and a buy button priced in game money
+-- s = { level, max, now, nextValue, price, affordable } plus optional overrides: frac, countText, desc, nextLabel
+local function setUpgradeRow(f, s)
+	local maxed = s.level >= s.max
+	local frac = s.frac or math.clamp(s.level / math.max(s.max, 1), 0, 1)
+	local track = f.Track
+	track.Fill.Visible = frac > 0
+	track.Fill.Size = UDim2.fromOffset(math.max(28, frac * track.Size.X.Offset), 28)
+	f.Count.Text = s.countText or ("LV " .. s.level .. "/" .. s.max)
+	f.Desc.Text = s.desc or ("Now: " .. s.now)
+	f.NextLabel.Text = s.nextLabel or "NEXT"
+	f.Next.Text = maxed and "MAX" or s.nextValue
+	f.Buy.Visible = not maxed; f.Maxed.Visible = maxed
+	-- red face when it is too expensive, so the price reads at a glance
+	local pal = s.affordable and M.COLOR.lime or M.COLOR.red
+	f.Buy.BackgroundColor3 = pal[3]; f.Buy.Face.UIGradient.Color = ColorSequence.new(pal[1], pal[2])
+	f.Buy.Price.Text = s.price
+end
+local function upgradeRow(c, y, w, u)
+	local h, pal = 118, u.color or M.COLOR.blue
+	lift(shadow(c, "Upgrade" .. u.id, 0, y, w, h, 16, 1))
+	local f = rect(c, "Upgrade" .. u.id, 0, y, w, h, 16, 2, pal[3]); ink(f, 4); lift(f)
+	f:SetAttribute("NoHover", true)
+	local face = rect(f, "Face", 0, 0, w, h - 6, 15, 2); grad(face, pal[1], pal[2]); studs(face, Vector2.new(48, 48), 0.72, 15)
+	sticker(f, "Icon", u.icon or M.ART.star, 62, 54, 88, 4, true)
+	text(f, "Title", u.title, 122, 26, 28, 5, WHITE, "left")
+	text(f, "Desc", "", 122, 52, 18, 5, WHITE, "left")
+	local track = rect(f, "Track", 122, 72, 420, 28, 14, 3, WHITE); ink(track, 3)
+	grad(rect(track, "Fill", 0, 0, 28, 28, 14, 3), M.COLOR.gold[1], M.COLOR.gold[2])
+	text(f, "Count", "", 332, 86, 18, 5)
+	text(f, "NextLabel", "NEXT", 596, 36, 20, 5)
+	text(f, "Next", "", 596, 72, 26, 5, hex("FFE600"))
+	text(button(f, "Buy", 668, 24, 150, 64, 14, M.COLOR.lime, 4, { action = "buy", offer = u.id }), "Price", "", 75, 28, 28, 5)
+	local maxed = rect(f, "Maxed", 668, 24, 150, 60, 14, 3); grad(maxed, M.COLOR.gold[1], M.COLOR.gold[2]); ink(maxed, 4)
+	text(maxed, "Label", "MAXED", 75, 30, 26, 4)
+	setUpgradeRow(f, u.state or { level = 0, max = 1, now = "", nextValue = "", price = "", affordable = false })
+	return y + h + 12
+end
+-- cfg.sections = { { name, icon, color, upgrades = { { id, title, icon, color, state } } } }
+function M.upgrades(parent, cfg)
+	local gui, s, c, cw = shell(parent, cfg, "FolkUpgrades", "upgrades", "Upgrades", M.ART.arrow)
+	local y, tabs = 0, {}
+	for _, sec in ipairs(cfg.sections) do
+		local id = "Sec" .. sec.name
+		y = heading(c, id, string.upper(sec.name), y, cw)
+		for _, u in ipairs(sec.upgrades) do y = upgradeRow(c, y, cw, u) end
+		y += 6
+		table.insert(tabs, { sec.name, id, sec.icon, sec.color or M.COLOR.green })
+	end
+	c.Size = UDim2.fromOffset(cw, y); s.Window.Scroll.CanvasSize = UDim2.fromOffset(0, y + 12)
+	sideTabs(s, tabs, cfg)
+	return gui
+end
+-- show the server's numbers; bump pops the row after a level up
+function M.setUpgrade(gui, id, state, bump)
+	local f = gui.Root.Stage.Window.Scroll.Content:FindFirstChild("Upgrade" .. id)
+	if not f then return end
+	setUpgradeRow(f, state)
+	if bump then f.Lift.Scale = 1.04; TS:Create(f.Lift, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play() end
+end
+
+------------------------------------------------------------------ game HUD (added for this game): always-on pieces in the rail's construction, each its own ScreenGui so each corner fits separately
+local function hudPiece(parent, name, anchor, pos, w, h)
+	local gui = new("ScreenGui", { Name = name, ResetOnSpawn = false, DisplayOrder = 10, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, parent)
+	gui:SetAttribute("FolkStud", "hud"); gui:SetAttribute("FitHeight", 1080)
+	local root = new("Frame", { Name = "Root", BackgroundTransparency = 1, AnchorPoint = anchor, Position = pos, Size = UDim2.fromOffset(w, h) }, gui)
+	new("UIScale", { Name = "Fit" }, root)
+	local s = new("Frame", { Name = "Stage", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, root)
+	new("UIScale", { Name = "Pop" }, s)
+	return gui, s
+end
+-- a white studded pill, the sheet's material, holding a sticker that overhangs its left end
+local function pill(s, name, x, y, w, h, icon, iconSize)
+	shadow(s, name, x, y, w, h, h / 2, 1)
+	local p = rect(s, name, x, y, w, h, h / 2, 2); ink(p, 4)
+	studs(p, Vector2.new(50, 46), 0.8, h / 2, 2)
+	if icon then sticker(s, name .. "Icon", icon, x + 8, y + h / 2, iconSize or h + 20, 6) end
+	return p
+end
+-- cfg = { coinIcon, giftIcon, calendarIcon, makeIcon, deliverIcon }
+-- top: countdown pill. money: coins and gifts per second. actions: sack bar, MAKE TOYS and DELIVER (actions "make" and "deliver")
+function M.gameHud(parent, cfg)
+	local top, ts = hudPiece(parent, "FolkTop", Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 14), 430, 86)
+	pill(ts, "Countdown", 30, 18, 390, 62, cfg.calendarIcon, 86)
+	text(ts, "Caption", "CHRISTMAS EVE IN", 225, 18, 22, 8)   -- letters on the border line, the style's title
+	text(ts, "Timer", "--", 236, 52, 32, 8, hex("FFE600"))
+
+	local money, ms = hudPiece(parent, "FolkMoney", Vector2.new(1, 0), UDim2.new(1, -18, 0, 14), 330, 150)
+	pill(ms, "Coins", 30, 8, 296, 70, cfg.coinIcon, 92)
+	text(ms, "Amount", "0", 92, 42, 40, 8, WHITE, "left")
+	local rate = rect(ms, "Rate", 96, 86, 190, 42, 21, 2); ink(rate, 4); grad(rate, M.COLOR.lime[1], M.COLOR.lime[2])
+	sticker(ms, "RateIcon", cfg.giftIcon, 104, 107, 50, 6)
+	text(rate, "Label", "+0/s", 108, 21, 24, 5)
+	local mult = rect(ms, "Multiplier", 254, -6, 70, 30, 10, 7, hex("FF1F2A")); ink(mult, 3); mult:SetAttribute("Wiggle", 6); mult.Rotation = 6
+	text(mult, "Text", "x1", 35, 14, 20, 8)
+	mult.Visible = false
+
+	local actions, as = hudPiece(parent, "FolkActions", Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -14), 600, 196)
+	local track = rect(as, "Bar", 50, 6, 530, 46, 23, 2, WHITE); ink(track, 4)
+	track:SetAttribute("BarWidth", 530)
+	local fill = rect(track, "Fill", 0, 0, 46, 46, 23, 3); grad(fill, hex("00C8FF"), hex("0062FF"))
+	sticker(as, "SackIcon", cfg.giftIcon, 52, 28, 78, 6)
+	text(as, "Sack", "0 / 50", 318, 29, 26, 6)
+	for _, b in ipairs({ { "Make", 20, M.COLOR.lime, "MAKE TOYS", cfg.makeIcon, "make" }, { "Deliver", 310, M.COLOR.gold, "DELIVER", cfg.deliverIcon, "deliver" } }) do
+		shadow(as, b[1], b[2], 76, 270, 108, 18, 2)
+		local btn = button(as, b[1], b[2], 76, 270, 108, 18, b[3], 3, { action = b[6], lip = 7 })
+		sticker(btn, "Icon", b[5], 46, 50, 70, btn.ZIndex + 2)
+		text(btn, "Label", b[4], 168, 38, 28, btn.ZIndex + 3)
+		text(btn, "Sub", "", 168, 74, 22, btn.ZIndex + 3, hex("FFE600"))
+	end
+	return { top = top, money = money, actions = actions }
+end
+-- sack fill 0..1; a full sack turns the bar red and makes DELIVER beat
+function M.setSack(actions, frac, label)
+	local s = actions.Root.Stage
+	local full = frac >= 0.999
+	local w = math.max(46, math.floor(math.clamp(frac, 0, 1) * s.Bar:GetAttribute("BarWidth") + 0.5))
+	s.Bar.Fill.Size = UDim2.fromOffset(w, 46)
+	s.Bar.Fill.UIGradient.Color = full and ColorSequence.new(hex("FF1F2A"), hex("D8000F")) or ColorSequence.new(hex("00C8FF"), hex("0062FF"))
+	s.Sack.Text = label
+end
+-- floating "+5" style text that rises and fades; x, y in screen pixels
+function M.float(gui, str, x, y, col, size)
+	local l = text(gui, "Float", str, x, y, size or 34, 20, col or WHITE)
+	l.Rotation = math.random(-8, 8)
+	local drop = gui:FindFirstChild("FloatDrop")
+	local parts = { l, drop }
+	for _, o in ipairs(parts) do
+		if o then
+			o.Name = "Floating"
+			local goal = o.Position - UDim2.fromOffset(0, 70)
+			TS:Create(o, TweenInfo.new(0.9, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Position = goal, TextTransparency = 1 }):Play()
+			TS:Create(o.UIStroke, TweenInfo.new(0.9), { Transparency = 1 }):Play()
+			task.delay(1, function() o:Destroy() end)
+		end
+	end
+end
+-- one message at a time, near the top of the screen
+function M.toast(gui, str, col)
+	local old = gui:FindFirstChild("Toast")
+	if old then old:Destroy() end
+	local h = new("Frame", { Name = "Toast", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.24), Size = UDim2.fromOffset(10, 10) }, gui)
+	local sc = new("UIScale", { Scale = 0.6 }, h)
+	text(h, "Text", str, 5, 5, 36, 30, col or WHITE)
+	TS:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	task.delay(3, function()
+		if h.Parent then
+			for _, o in ipairs(h:GetChildren()) do
+				if o:IsA("TextLabel") then
+					TS:Create(o, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+					TS:Create(o.UIStroke, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+				end
+			end
+			task.delay(0.45, function() h:Destroy() end)
+		end
+	end)
+end
+-- the layer for M.float and M.toast
+function M.overlay(parent)
+	return new("ScreenGui", { Name = "FolkOverlay", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 50, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, parent)
+end
+-- a short shake for a press the server refused
+function M.shake(o)
+	task.spawn(function()
+		for _, r in ipairs({ -7, 7, -5, 5, -2, 0 }) do o.Rotation = r; task.wait(0.035) end
+	end)
 end
 
 ------------------------------------------------------------------ runtime
