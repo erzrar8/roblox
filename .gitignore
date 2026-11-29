@@ -6,3 +6,8 @@
 /*.rbxl.lock
 
 sourcemap.json
+
+# Voxel pipeline outputs
+out/
+out_*/
+__pycache__/
