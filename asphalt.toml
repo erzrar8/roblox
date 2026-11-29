@@ -1,0 +1,15 @@
+# Uploads the icons in assets/icons and writes src/shared/AssetIds.luau ({ coin = "rbxassetid://...", ... }).
+#   asphalt sync studio   -> local test in Studio, no key needed (only works on your PC)
+#   asphalt sync          -> uploads to Roblox; needs ASPHALT_API_KEY (Open Cloud key with Assets read+write)
+# Set creator.id to your Roblox user id (or type = "group" and the group id) before `asphalt sync`.
+[creator]
+type = "user"
+id = 0
+
+[codegen]
+style = "flat"
+strip_extensions = true
+
+[inputs.AssetIds]
+path = "assets/icons/*.png"
+output_path = "src/shared"
