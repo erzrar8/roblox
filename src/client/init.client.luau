@@ -1,6 +1,9 @@
-local FolkMenus = require(script.FolkMenus)
+local ElfStations = require(script.ElfStations)
+local Hud = require(script.Hud)
+local Menus = require(script.Menus)
 local VoxelAnimations = require(script.VoxelAnimations)
 
-print("[client] started")
 task.spawn(VoxelAnimations.start)
-task.spawn(FolkMenus.start)
+task.spawn(Hud.start)
+task.spawn(Menus.start)
+task.spawn(ElfStations.start)
