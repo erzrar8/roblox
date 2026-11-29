@@ -11,3 +11,4 @@ sourcemap.json
 out/
 out_*/
 __pycache__/
+.asphalt-debug/
